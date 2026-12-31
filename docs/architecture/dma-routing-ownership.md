@@ -1,0 +1,41 @@
+# DMA routing and SMMU ownership (Phase 0)
+
+Status: Phase 0 routing freeze (2027-01-01). One authoritative fabric and one SMMU per transaction path;
+no double arbitration/timing/translation.
+
+## Paths and ownership
+
+| Path | Fabric owner | SMMU owner | QEMU Remote-Port master route | Notes |
+|---|---|---|---|---|
+| Legacy ISP/LDC before migration | QEMU `autovsoc-dma-fabric` | QEMU `arm-smmuv3` POC | 2/3 (unchanged) | Existing ABI/tests; SystemC has no fabric on this path. |
+| Migrated ISP/LDC through SystemC fabric | SystemC `DmaFabric` | SystemC `SystemMmu` (or explicit BYPASS) | Pre-translated/direct route required (QWP-4): option A `master_id=0` direct proven by source/qtest, or option B new manifest master route with qtest; never 2/3 | Decision D3/QWP-4 not implemented yet; migration gated. |
+| New NPU/GPU/DPU/Codec/camera masters | SystemC `DmaFabric` | SystemC `SystemMmu`/BYPASS | Same pre-translated/direct QWP-4 route | New logical master IDs/StreamIDs; no QEMU translation. |
+| CPU direct load/store/fetch | QEMU TCG memory path | QEMU CPU MMU | N/A | Bypasses SystemC fabric; `qemu_direct` documented. |
+| QEMU-native un-migrated masters (CSI/DPU/etc. while QEMU-owned) | QEMU | QEMU | QEMU internal | No SystemC ownership until owner transfer. |
+| SMMU page-table walker | N/A | SystemC SMMU walker | Dedicated direct memory path bypassing stages 2–4/firewall/SMMU recursion (`QemuRamBackend` master0/direct or explicit MemoryTarget), restricted `STRTAB`/`WALKER_BASE+SIZE` windows, read-only privileged 8-byte fetches | Never re-enters firewall/SMMU; timing `T_page_walk_ns` explicit. |
+
+## Namespace separation
+
+- `logical_master_id` (plan 16-bit), `stream_id` (16-bit canonical; model defaults e.g. ISP 0x010, LDC 0x011),
+  `qemu_remote_port_master_id` (legacy 0/2/3) and Remote-Port device IDs are separate namespaces.
+- `requester_id` (16-bit CPU identity for per-requester LOW/HIGH staging/fault snapshots) is separate from
+  `master_id` and StreamID; QWP-1 defines its transport (`CAP_BUSACCESS_EXT_REQUESTER_ID=5`).
+
+## Canonical 9-stage SystemC DMA pipeline (Phase 3/4)
+
+1. Master identity + request validation
+2. Pre-translation firewall: master/StreamID/security/privilege/access/IOVA ranges only (no PA)
+3. IOVA 4 KiB segmentation
+4. SystemSMMU translation + per-segment permissions
+5. Physical address decode
+6. `PostTranslationPolicy` + physical region/target boundary split
+7. Burst/beat split
+8. Per-target queue + WRR arbitration + timing
+9. Target memory service + target-level policy
+
+## Timing ownership
+
+DMA Fabric owns ingress/translation/queue/WRR and NoC/link `T_fabric_transfer_ns` (link bandwidth, not DRAM);
+Phase 5 DRAM controller owns ACT/PRE/RCD/RP, bank scheduling/queue, turnaround and DRAM data burst inside
+`T_target_service_ns` (counted once). Remote-Port transport delay is not separately modeled and follows the
+Phase 0 time-sync policy.

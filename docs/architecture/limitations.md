@@ -83,6 +83,16 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - Engine wrapper `EngineResult::latency` metadata is not consumed; timing uses
   `TimingParams` instead.
 
+## Hybrid SoC boundary / Phase 0 limitations
+
+- CPU RAM/fetch bypasses SystemC (`qemu_direct`) and no cache-coherency/architectural-fabric claim is made.
+- Current Remote-Port/SystemC execution model blocks async `SC_THREAD` worker progress while QEMU guest
+  continues running; timed profile async jobs stay BUSY. Phase 0 time-sync gate is not met; see
+  `qemu-systemc-time-sync.md`. Functional profile remains the verified path.
+- `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
+  extension.
+- QWP-1..4 QEMU-side integration work packages are not implemented; new SystemC groups are not guest-visible.
+
 ## ABI / reset notes
 
 - `CtrlBridge` accepts addresses 1..255; only 1..6 trigger resets (7..255 are no-op

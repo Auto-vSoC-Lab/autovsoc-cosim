@@ -32,6 +32,12 @@ docs/
 │   ├── timing-and-reset.md       normative completion/IRQ/reset/timing contract
 │   ├── overview.md               final architecture and current→target mapping (implemented)
 │   ├── transport-and-dma.md      transport/DMA boundary details (implemented)
+│   ├── cpu-backend-matrix.md     Phase 0 CPU models/features/gaps and rebuild evidence
+│   ├── qemu-systemc-boundary.md  Phase 0 ownership/memory paths and QWP boundary
+│   ├── ownership-matrix.md       Phase 0 current/target ownership and single-owner gates
+│   ├── memory-ownership.md       Phase 0 memory accessibility/address-width/cache policy
+│   ├── dma-routing-ownership.md  Phase 0 DMA/SMMU paths, pipeline and timing ownership
+│   ├── qemu-systemc-time-sync.md Phase 0 time-sync prototype and async-worker gate failure
 │   └── limitations.md            known limitations/TBDs (implemented)
 ├── ip-specs/
 │   ├── template.md               required outline for every IP spec
@@ -46,6 +52,7 @@ docs/
 │   ├── hsm.md  isp.md  ldc.md  trng.md  secdebug.md  bootctrl.md  remote-port.md
 ├── verification/
 │   ├── baseline-report.md        Phase 0 executed evidence + provenance
+│   ├── phase0-feasibility-report.md  Phase 0 rebuild/test evidence, conflicts, open gate
 │   ├── requirements-to-tests.md  traceability matrix (living)
 │   └── final-report.md           Phase 5 engineering report (implemented)
 ├── implementation-plan/          Hybrid SoC plan set 07–21 (review branch)

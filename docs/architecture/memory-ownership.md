@@ -31,3 +31,13 @@ Status: Phase 0 memory contract (2027-01-01). Every region carries `storage_owne
   clean/invalidate and records operations modeled vs skipped. `DSB SY` is not cache maintenance.
 - SparseMemory/SRAM internal targets may use 64-bit addresses within their bounded size and are clearly
   marked not QEMU-backed.
+
+## Phase 2 enforcement
+
+`MemoryService` (`include/memory/memory_service.h`) resolves each request through `SocAddressMap` and enforces
+the `cpu_access`/`dma_access` and `security_policy` fields before calling a target; unknown/unbacked regions
+return `Unmapped`, policy violations `PermissionDenied`/`ReadOnly`, and region-crossing requests
+`AddressError` with no side effect. Duplicate target attachment is rejected. `QemuRamBackend` enforces the
+`<4 GiB` QEMU backend limit and per-segment preflight before chunks; `tests/memory/test_memory.cpp` covers
+these rules, Option B segment partial completion, cache-visibility mode reporting and legacy adapter mapping.
+See `memory-service.md`.

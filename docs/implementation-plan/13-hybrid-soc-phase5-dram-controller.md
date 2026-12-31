@@ -46,8 +46,10 @@ burst/bandwidth term.
 
 **Backend address-width constraint:** DRAM controller internal transactions are 64-bit/40-bit PA capable, but
 the QEMU-backed `QemuRamBackend` currently supports only addresses `< 4 GiB` (RemoteMemory 32-bit limit).
-Any DRAM-backed region above 4 GiB or DMA crossing 4 GiB is rejected by Phase 2 backend with explicit
-`ADDRESS_ERROR`; supporting >4 GiB QEMU RAM requires a separately proven backend/transport extension. DRAM
+Each DRAM segment/backend transaction above 4 GiB or crossing 4 GiB is rejected by Phase 2 backend with
+explicit `ADDRESS_ERROR` and no side effect for that segment; consistent with Option B segment-level partial
+completion, earlier valid segments of the same logical request remain committed and `bytes_completed` reports
+them exactly. Supporting >4 GiB QEMU RAM requires a separately proven backend/transport extension. DRAM
 controller config validation must reject/flag such a backend range rather than silently truncating.
 
 ## Model

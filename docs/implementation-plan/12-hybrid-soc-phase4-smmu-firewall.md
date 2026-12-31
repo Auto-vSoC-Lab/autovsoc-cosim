@@ -68,9 +68,11 @@ register pairs**; no bridge-wide 64-bit mode is assumed:
 
 - **Supported widths/alignment:** aligned 32-bit accesses at 4-byte boundaries on Remote-Port/SystemC
   register targets. Guest-visible aligned 64-bit accesses are translated by **QWP-1** into two aligned 32-bit
-  Remote-Port transactions in ascending address order (LOW then HIGH) carrying the same `requester_id` (vCPU/
-  CPU-domain token; legacy default 0). 8/16-bit or unaligned accesses are unsupported and return an explicit
-  error/bus fault; legacy dev 1–6 behavior is unchanged.
+  Remote-Port transactions in ascending address order (LOW then HIGH) carrying the same 16-bit `requester_id`
+  defined by doc 20 §1.1.2 (`CAP_BUSACCESS_EXT_REQUESTER_ID=5` negotiated in HELLO; QEMU derives from
+  `MemTxAttrs.requester_id`/initiating vCPU; legacy v4.x without capability maps to requester 0). 8/16-bit or
+  unaligned accesses are unsupported and return an explicit error/bus fault; legacy dev 1–6 behavior is
+  unchanged.
 - **Endianness/layout:** little-endian; each 64-bit register occupies an 8-byte-aligned slot with LOW at
   offset `O` (bits `[31:0]`) and HIGH at `O+4` (bits `[63:32]`); 64-bit value = `(HIGH << 32) | LOW`.
 - **Writes/partial writes/atomicity/multi-CPU:** a 32-bit write updates only the addressed half immediately for
@@ -222,24 +224,38 @@ register pairs**; no bridge-wide 64-bit mode is assumed:
 | 0x020 | `SMMU_INV_IOVA` | LOW bits[31:12]/HIGH bits[7:0] = 40-bit page-aligned IOVA start bits[39:12]; low 12 bits zero; reserved zero. Captured when `INV_CMD` commits (`RANGE`). |
 | 0x028 | `SMMU_INV_PAGES` | LOW bits[20:0] page count for `RANGE` (1..1048576); other bits reserved zero. Captured when `INV_CMD` commits (`RANGE`). |
 | 0x030 | `SMMU_INV_STATUS` (RO) | LOW: bit0 `BUSY`; bit1 `ERROR`; bits[7:2] reserved zero; bits[11:8] `ERROR_CODE` (`0=NONE`, `1=BAD_OPCODE`, `2=BAD_FIELD` (e.g. `ALL` nonzero stream/reserved non-zero), `3=UNKNOWN_STREAM`, `4=BAD_ALIGNMENT`, `5=RANGE_WRAP`, `6=BAD_PAGES`, `7=BUSY_COMMAND`, `8=INCOMPLETE_PAIR` (HIGH commit without staged LOW), `9..15` reserved); bits[31:12] reserved zero. HIGH: reserved zero. |
-| 0x040 | `SMMU_FAULT_STATUS` | LOW: bit0 `FAULT_LATCHED` (W1C), bit1 `IRQ` (level/status), bits[31:2] reserved zero; HIGH reserved zero. First-fault sticky: bit0 reads 1 while first fault record held. Reading LOW latches coherent fault snapshot for this requester (see fault snapshot semantics below). |
+| 0x040 | `SMMU_FAULT_STATUS` | LOW: bit0 `FAULT_LATCHED` (W1C; clears global first-fault latch + global overflow/IRQ only, never per-requester snapshots), bit1 `IRQ` (level/status), bits[31:2] reserved zero; HIGH reserved zero. First-fault sticky: bit0 reads 1 while first fault record held. Reading LOW starts a per-requester snapshot epoch (see snapshot semantics below). |
 | 0x048 | `SMMU_FAULT_INFO` | LOW: bits[3:0] `REASON` (enum above); bits[5:4] `ACCESS` (`00=READ`, `01=WRITE`, `10=EXECUTE`, `11=ATOMIC/OTHER`); bits[7:6] `PRIVILEGE` (`00=USER`, `01=PRIVILEGED`, `10/11=reserved`); bit8 `SECURE` (0 non-secure, 1 secure); bits[10:9] `MODE` (`00=BYPASS`, `01=TRANSLATE`, `10=ABORT`, `11=DISABLED`); bits[31:11] reserved zero. HIGH reserved zero. |
 | 0x050 | `SMMU_FAULT_IOVA` | LOW bits[31:0]/HIGH bits[7:0] = 40-bit IOVA bits[39:0]; remaining bits reserved zero. |
 | 0x058 | `SMMU_FAULT_PA` | LOW bits[31:0]/HIGH bits[7:0] = 40-bit PA bits[39:0] if available else 0; remaining bits reserved zero. |
 | 0x060 | `SMMU_FAULT_STREAM` | LOW bits[15:0] = 16-bit StreamID; LOW bits[31:16] = 16-bit logical master ID; HIGH bits[63:32] = 32-bit `context_generation` at fault (global generation not stored). |
-| 0x068 | `SMMU_FAULT_OVERFLOW` | LOW: bit0 `OVERFLOW` (sticky while latch occupied), bits[15:1] reserved zero, bits[31:16] `LATE_FAULT_COUNT` (saturating at 0xFFFF; counts additional faults while first-fault latch occupied); HIGH reserved zero. Cleared together with `FAULT_LATCHED` W1C. |
+| 0x068 | `SMMU_FAULT_OVERFLOW` | LOW: bit0 `OVERFLOW` (sticky while latch occupied), bits[15:1] reserved zero, bits[31:16] `LATE_FAULT_COUNT` (saturating at 0xFFFF; counts additional faults while first-fault latch occupied); HIGH reserved zero. Global overflow state cleared by `FAULT_LATCHED` W1C; snapshot copy follows snapshot lifecycle below. |
+| 0x070 | `SMMU_FAULT_SNAPSHOT` (RO) | LOW: bits[15:0] `SNAPSHOT_EPOCH` (per-requester 16-bit epoch; 0 = no snapshot yet; increments on each new snapshot, wraps modulo 2^16), bit16 `VALID` (1 while this requester has an active snapshot), bits[31:17] reserved zero; HIGH reserved zero. |
+| 0x078 | `SMMU_FAULT_RELEASE` (WO) | LOW: bit0 `RELEASE` (write 1 clears only the calling requester's snapshot `VALID`, keeps epoch; no effect on global latch or other requesters); bits[31:1] reserved zero; HIGH reserved zero; reads return 0. |
 
-- **Fault record snapshot semantics (P2):** official policy is **first-fault sticky**. The first fault in
-  deterministic pipeline order is latched (ties in the same model delta resolve by ascending transaction ID,
-  then logical master ID/StreamID) and sets `FAULT_LATCHED`/`IRQ`; subsequent faults while latched increment
-  `SMMU_FAULT_OVERFLOW.LATE_FAULT_COUNT`/set `OVERFLOW` and never overwrite the first-fault fields.
-  Reading `SMMU_FAULT_STATUS` LOW or `SMMU_FAULT_INFO` LOW latches a **coherent snapshot** of all fault
-  fields (`FAULT_INFO`, `FAULT_IOVA`, `FAULT_PA`, `FAULT_STREAM`, `FAULT_OVERFLOW`) for that requester;
-  subsequent reads of those registers return that snapshot, so concurrent masters cannot tear a record
-  across CPU reads. Snapshots are per `requester_id` (LOW/HIGH contract §1.1.1); W1C on
-  `FAULT_STATUS.FAULT_LATCHED` clears the latch, first-fault fields, all per-requester snapshots and
-  overflow/late count atomically, allowing the next fault to latch. Faults arriving after W1C can latch
-  normally; no lost-fault ambiguity.
+- **Fault record snapshot semantics (P2, corrected lifecycle):** official policy is **first-fault sticky**.
+  The first fault in deterministic pipeline order is latched (ties in the same model delta resolve by
+  ascending transaction ID, then logical master ID/StreamID) and sets `FAULT_LATCHED`/`IRQ`; subsequent faults
+  while latched increment `SMMU_FAULT_OVERFLOW.LATE_FAULT_COUNT`/set `OVERFLOW` and never overwrite the
+  first-fault fields.
+  - **Snapshot creation/epoch:** reading `SMMU_FAULT_STATUS` LOW or `SMMU_FAULT_INFO` LOW by requester R
+    starts a **new snapshot epoch** for R: copies the current global record (`FAULT_INFO`, `FAULT_IOVA`,
+    `FAULT_PA`, `FAULT_STREAM`, `FAULT_OVERFLOW` including late count/overflow) into R's snapshot, sets
+    `SNAPSHOT.VALID=1` and increments `SNAPSHOT_EPOCH`. It replaces only R's previous snapshot; other
+    requesters' snapshots are untouched. While R's `VALID=1`, reads of all those fault registers/HIGH halves
+    by R return R's snapshot, so concurrent masters cannot tear a record across CPU reads. If R has no valid
+    snapshot, reads of other fault fields return current global values (not a coherence guarantee; software
+    must trigger via STATUS/INFO LOW first).
+  - **W1C scoping:** W1C to `SMMU_FAULT_STATUS.FAULT_LATCHED` clears **only the global first-fault latch,
+    global overflow/late-count state, and IRQ**, allowing the next fault to latch; it **never clears any
+    per-requester snapshot** already issued. A new fault after W1C creates a new global record without
+    overwriting snapshots that other CPUs are still reading.
+  - **Release/lifetime:** R's snapshot remains valid until R writes `SMMU_FAULT_RELEASE.RELEASE=1` (clears
+    only R's `VALID`), R starts a new snapshot epoch with a new LOW STATUS/INFO read, or reset. Release does
+    not affect other requesters or the global latch. Snapshots are per `requester_id` (transport definition
+    doc 20 §1.1.2; legacy default 0 has one shared snapshot). Test scenario: CPU0 snapshots fault A → CPU1
+    W1C → fault B latches → CPU0 reads remaining IOVA/PA/STREAM/OVERFLOW from A without tearing → CPU0
+    releases → next CPU0 snapshot sees B; reset clears latch, overflow and all snapshots.
 - **RANGE invalidation size limit (P2):** `SMMU_INV_PAGES` max `1,048,576` pages × 4 KiB = **4 GiB per RANGE
   command**, while IOVA space is 40-bit (1 TiB). A single RANGE command cannot invalidate the whole 40-bit
   space; software must split larger regions into multiple RANGE commands (each ≤4 GiB and not wrapping
@@ -306,9 +322,10 @@ register pairs**; no bridge-wide 64-bit mode is assumed:
     stage 5 produces a PA.
 - Fault record: StreamID, logical master, IOVA, PA if available, access type, security, reason, transaction
   ID/context generation; **first-fault sticky**; later faults increment `SMMU_FAULT_OVERFLOW.LATE_FAULT_COUNT`/
-  `OVERFLOW` without overwriting first-fault fields; reading `FAULT_STATUS`/`FAULT_INFO` LOW latches a
-  per-requester coherent snapshot of all fault fields; W1C clears latch/snapshots/overflow; fault prevents
-  target side effects (destination sentinel tests).
+  `OVERFLOW` without overwriting first-fault fields; reading `FAULT_STATUS`/`FAULT_INFO` LOW starts a
+  per-requester snapshot epoch copying all fault fields including `FAULT_OVERFLOW`; W1C clears only global
+  latch/overflow/IRQ and never active per-requester snapshots; explicit `FAULT_RELEASE` or new snapshot epoch
+  releases that requester's snapshot; fault prevents target side effects (destination sentinel tests).
 - Counters: TLB hits/misses, page-walk count, fault count; trace events `TLB_HIT/MISS`, `PAGE_WALK`,
   `FAULT`, `INVALIDATE` (no payload/secret).
 
@@ -344,8 +361,9 @@ alignment, non-overlapping contexts.
    and `PageTableWalker` over its dedicated direct path with exact permitted windows/policy (no
    SMMU/firewall recursion); write `smmu-contract.md` from the normative ABI section.
 3. Implement BYPASS/ABORT/TRANSLATE + context/leaf permissions, first-fault-sticky fault queue/latch/IRQ with
-   coherent per-requester snapshot and `FAULT_OVERFLOW` late-count/overflow, fault reason encoding including
-   `SMMU_DISABLED`/`IOVA_RANGE_DENIED`/`PA_REGION_DENIED`.
+   coherent per-requester snapshot epoch/release (`SMMU_FAULT_SNAPSHOT`/`SMMU_FAULT_RELEASE`),
+   `FAULT_OVERFLOW` late-count/overflow included in snapshot, W1C scoped to global latch/overflow only, fault
+   reason encoding including `SMMU_DISABLED`/`IOVA_RANGE_DENIED`/`PA_REGION_DENIED`.
 4. Implement stage 3 IOVA 4 KiB pre-split and stage 4 per-segment translation/permissions; stage 5–7 remain
    Phase 3 decode/region-split/burst-split; TLB **and context cache** global/per-stream generation tags,
    mandatory software sequence semantics (no CPU-write snooping), ALL/CONTEXT/RANGE invalidation (RANGE max
@@ -386,8 +404,12 @@ alignment, non-overlapping contexts.
   LOW then another register/discard leaves no side effect; HIGH without LOW returns `INCOMPLETE_PAIR` (no
   side effect, no other requester's staging consumed); per-requester snapshot isolation; simultaneous faults
   from multiple masters keep first-fault sticky, increment `LATE_FAULT_COUNT`/`OVERFLOW` without tearing
-  `FAULT_INFO/IOVA/PA/STREAM`, same-delta tie-break deterministic; read LOW snapshot gives coherent record
-  across all fault registers; W1C clears latch/snapshots/overflow and allows next fault.
+  `FAULT_INFO/IOVA/PA/STREAM/OVERFLOW`, same-delta tie-break deterministic; read LOW snapshot gives coherent
+  record across all fault registers including overflow snapshot; **W1C scoping test:** CPU0 snapshots fault A
+  → CPU1 W1C clears global latch/overflow/IRQ only → new fault B latches → CPU0 reads remaining
+  IOVA/PA/STREAM/OVERFLOW from snapshot A without tearing; CPU0 release (or new LOW snapshot epoch) then sees
+  B; CPU1 release does not affect CPU0; reset clears latch/overflow/all snapshots; snapshot epoch increments
+  on each new per-requester snapshot.
 - Context-cache invalidation tests (if cache present): modify context record + `CONTEXT` invalidation
   invalidates context cache along with TLB; `ALL` invalidates all; `RANGE` does not invalidate context cache;
   stale context-cache hit is impossible after `INV_STATUS.BUSY` clear; generation wrap flushes both.
@@ -419,9 +441,11 @@ alignment, non-overlapping contexts.
 - Firewall policy separation (P0-2) tested: pre-translation stage 2 uses IOVA/attributes only; post-translation
   stage 6 `PostTranslationPolicy` checks PA region/target policy after decode; stage 9 target memory policy;
   no PA policy before PA.
-- P2 hardening tested: first-fault sticky fault snapshot/overflow/W1C; RANGE max 4 GiB per command with
-  multi-command splitting; context cache invalidated together with TLB on `CONTEXT`/`ALL`; quiesce/drain
-  before mapping change/reclamation; LOW/HIGH multi-requester/incomplete-pair isolation.
+- P2 hardening tested: first-fault sticky fault snapshot/overflow with corrected lifecycle (W1C clears only
+  global latch/overflow/IRQ and preserves active per-requester snapshots; snapshot epoch/release; snapshot
+  includes `FAULT_OVERFLOW`; concurrent CPU0 snapshot + CPU1 W1C + new fault test); RANGE max 4 GiB per
+  command with multi-command splitting; context cache invalidated together with TLB on `CONTEXT`/`ALL`;
+  quiesce/drain before mapping change/reclamation; LOW/HIGH multi-requester/incomplete-pair isolation.
 - Canonical stages 2–4 order matches doc 20 §4.2–4.3 and Phase 3 hooks; no double translation; QWP-4
   pre-translated route status recorded; owner table per stream documented and tested.
 - Phase 4 docs/traceability updated; Phase 5 entry: DRAM controller can use SMMU/fabric outputs.

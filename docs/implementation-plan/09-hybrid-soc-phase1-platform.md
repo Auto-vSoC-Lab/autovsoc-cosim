@@ -42,7 +42,9 @@ later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
   any duplicate numeric aperture fields** (schema/generator rejects them). Phase 1 defines, validates and dumps
   the SystemC-side contract only; QEMU-side implementation is separate **QWP-1** in the QEMU fork
   (`20-hybrid-soc-integration-contracts.md` §1.7), not a Phase 0/1 cosim source change and not a Phase 5.5
-  implicit change. Phase 1 makes **no QEMU source edits**.
+  implicit change. Phase 1 makes **no QEMU source edits**. `qtest_group` records the owning QWP test split:
+  QWP-1 covers generic proxy/MMIO/IP-local IRQ status-W1C registers; QWP-2 owns new IRQ wire delivery; QWP-3
+  owns CPU execution/reset control; legacy dev 90 reset and dev 500 IRQ do not require QWP-2/3.
 - **MMIO access-width contract (P0-1):** new SystemC groups use explicit **32-bit LOW/HIGH register pairs**
   per doc 20 §1.1.1: aligned 32-bit transport (legacy bridge's 4-byte-only behavior unchanged), guest-visible
   64-bit accesses handled by QWP-1 splitting into two aligned 32-bit Remote-Port transactions LOW→HIGH with
@@ -51,8 +53,11 @@ later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
   explicit error. Multi-CPU staging/snapshot is per `(requester_id, register)`; incomplete pairs are discarded
   with no side effect on next access/other register, and HIGH without matching LOW is explicit
   `INCOMPLETE_PAIR` error (no cross-requester mix). Phase 1 validates manifests/proxy descriptors declare
-  requester_id/access-width capability and adds proxy-mock contract tests for 32-bit, 64-bit guest,
-  multi-requester interleaving and incomplete-pair cases; real QEMU guest access is verified by QWP-1 qtest.
+  requester_id/access-width capability per doc 20 §1.1.2 (16-bit distinct per vCPU; capability-negotiated
+  transport; legacy fallback requester 0 without multi-CPU isolation claim) and adds proxy-mock contract tests
+  for 32-bit, 64-bit guest, multi-requester interleaving and incomplete-pair cases; real QEMU guest access
+  (two APP vCPUs distinct requester IDs, split pair same ID, capability present/absent) is verified by
+  QWP-1 qtest.
 - **Device ID allocation namespace:** codify reserved legacy Remote-Port IDs (1–6, 20, 90, 500) in
   `DeviceRegistry`/manifest; new SystemC device groups allocate from fixed ranges: 100–199 IP proxy groups,
   200–299 control endpoints, 300–399 IRQ wire/aggregator devices, 400–499 reserved; no collision, and a

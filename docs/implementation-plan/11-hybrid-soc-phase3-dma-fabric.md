@@ -195,7 +195,10 @@ adapter works and QWP-4 pre-translated route passes: `ips/isp`, `ips/ldc`, `ips/
 - Payload lifetime: enqueue then release caller handle; cancellation/reset with queued requests; no dangling
   pointer/double free; TLM extension clone/copy preserves request/generation identity.
 - Error/partial/ordering: target fails on burst N (completed bytes/bursts exact, later bursts not issued);
-  `DEVICE_STRICT` per-master order preserved across splits; non-blocking queue-full explicit.
+  backend range rejection on a later segment after an earlier segment committed reports exact prior
+  `bytes_completed`/bursts, explicit `ADDRESS_ERROR`, no rollback and no side effect for the rejected segment
+  (Option B segment-level partial completion); `DEVICE_STRICT` per-master order preserved across splits;
+  non-blocking queue-full explicit.
 - Equal-weight WRR fairness (3–4 masters); weighted grant distribution; no starvation; QoS/age trace.
 - Queue full (backpressure or explicit `QUEUE_FULL`); total queue bound; target contention increases wait;
   independent targets progress concurrently.

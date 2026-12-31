@@ -104,8 +104,11 @@ QEMU APP CPU (2x cortex-a720ae) executing real AArch64 bare-metal guest firmware
 3. Guest MMIO width tests (QWP-1): guest performs aligned 32-bit LOW/HIGH pair accesses and native 64-bit
    loads/stores to the SMMU generic group; verifies little-endian values, LOW-write staging/HIGH-commit
    atomicity for `SMMU_INV_CMD`, coherent LOW-read/HIGH-snapshot reads, and explicit error for unaligned or
-   8/16-bit accesses where the guest/fault path supports observing it; two APP CPUs may interleave requester
-   IDs/pairs without mixing, and HIGH-without-LOW returns `INCOMPLETE_PAIR`; legacy 32-bit IP ABI still works.
+   8/16-bit accesses where the guest/fault path supports observing it; two APP CPUs must yield distinct
+   requester IDs (QWP-1 `CAP_BUSACCESS_EXT_REQUESTER_ID` negotiated) and interleave pairs without mixing, a
+   split 64-bit pair keeps the same requester ID, HIGH-without-LOW returns `INCOMPLETE_PAIR`; legacy 32-bit
+   IP ABI still works. If capability negotiation is absent, requester falls back to 0 and multi-CPU isolation
+   is not claimed.
 4. SMMU programming sequence + invalidation: guest writes context/page-table memory, executes `DSB SY`, issues
    `SMMU_INV_CMD` (LOW→HIGH/64-bit), polls `SMMU_INV_STATUS` to completion, verifies forced error path
    (invalid opcode/unknown stream/range wrap) leaves mappings untouched, then modifies a mapping and verifies

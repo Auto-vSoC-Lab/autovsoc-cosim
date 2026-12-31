@@ -53,14 +53,22 @@ Plan review requires the memory model to be explicit about ownership/accessibili
    - Internal `MemoryTarget`/fabric/SMMU transaction interfaces remain **64-bit address** and model supports
      40-bit IOVA/PA; this is an address-model width, **not** a guarantee that a backend can reach 4 GiB+.
    - Current `RemoteMemory::xfer()` rejects addresses > `2^32-1` and transfers crossing the 4 GiB boundary.
-     `QemuRamBackend` therefore validates every request against the actual backend capability **before any
-     side effect**: `address + length` must not overflow and must remain within `[0, 4 GiB)` (and within the
-     configured QEMU RAM region/backend size). Use subtraction-based range checks; no truncation/modulo of
-     high address bits. Violations return explicit `ADDRESS_ERROR` (mapped consistently to `DmaError`), before
-     any chunk is issued; no partial bytes for a rejected out-of-range request.
+     `QemuRamBackend` therefore validates every **segment/backend transaction presented to it** against the
+     actual backend capability before side effects: `address + length` must not overflow and must remain
+     within `[0, 4 GiB)` (and within configured QEMU RAM region/backend size). Use subtraction-based range
+     checks; no truncation/modulo of high address bits. Violations return explicit `ADDRESS_ERROR` (mapped
+     consistently to `DmaError`), before any chunk is issued; no partial bytes/side effect **for that
+     rejected segment**.
+   - **Option B — segment-level partial completion:** because DMA Fabric splits logical requests by IOVA/PA
+     region/burst before reaching `QemuRamBackend`, a logical request may have earlier valid segments already
+     committed before a later segment is rejected. No rollback is performed; `DmaResult.bytes_completed`/
+     `bursts_completed` reflect actual committed segments/bursts, and the fabric stops dispatching further
+     segments on first fault. The backend guarantee is *no side effect within the rejected segment*, not *no
+     partial completion across the logical DMA request*. Request-wide preflight (Option A) is not required.
    - QEMU DRAM default `0x8000_0000` + 1 GiB fits below 4 GiB; that is a current configuration coincidence,
-     not 40-bit backend support. Reaching QEMU RAM at/above 4 GiB or DMA crossing 4 GiB requires a separately
-     proven backend/transport extension (new QWP/feature with tests); until then such addresses are rejected.
+     not 40-bit backend support. Reaching QEMU RAM at/above 4 GiB or a segment crossing 4 GiB requires a
+     separately proven backend/transport extension (new QWP/feature with tests); until then such segments are
+     rejected.
    - `MemoryService`/config validation must reject or explicitly flag a QEMU-backed DMA region whose configured
      range exceeds the backend's 4 GiB capability; SystemC targets (SparseMemory/SRAM) may still use 64-bit
      addresses up to their bounded size (tested internally, clearly marked not QEMU-backed).
@@ -150,11 +158,13 @@ devices keep QEMU backing), `Makefile` (sources + `test_memory` + .d), docs/veri
   reject CPU access unless explicitly mapped (none by default); hardware-local/DMA-only regions deny CPU;
   duplicate backing/contradictory policy rejected at startup; Boot ROM write rejected and no duplicate image;
   DRAM beyond backend size rejected; TCM remains QEMU-owned.
-- Address-width/backend-capability tests: 64-bit internal target accepts >4 GiB for SparseMemory/SRAM within
-  bounds; `QemuRamBackend` rejects address > `2^32-1`, transfer crossing 4 GiB, address+length overflow, and
-  beyond configured QEMU RAM size with explicit `ADDRESS_ERROR` before any chunk/side effect (no truncation,
-  no partial bytes); `MemoryService`/config rejects or flags QEMU-backed DMA region >4 GiB; default
-  0x8000_0000+1 GiB works.
+- Address-width/backend-capability tests (Option B): 64-bit internal target accepts >4 GiB for
+  SparseMemory/SRAM within bounds; `QemuRamBackend` rejects a segment with address > `2^32-1`, crossing
+  4 GiB, address+length overflow, or beyond configured QEMU RAM size with explicit `ADDRESS_ERROR` before any
+  chunk/ side effect for that segment (no truncation, no partial bytes within rejected segment); a logical
+  request with earlier valid committed segment + later rejected segment reports exact `bytes_completed` for
+  the committed segment and explicit `ADDRESS_ERROR` for the rejected one (no rollback); `MemoryService`/config
+  rejects or flags QEMU-backed DMA region >4 GiB; default 0x8000_0000+1 GiB works.
 - Cache-visibility mode tests: Simulation mode guest-CPU write → SystemC DMA read payload/digest and DMA write
   → guest-CPU read/verify; Hardware-oriented mode records required non-cacheable/cache-maintenance operations
   as modeled or skipped (report fields); test explicitly does not claim hardware cache coherency.
@@ -167,9 +177,10 @@ devices keep QEMU backing), `Makefile` (sources + `test_memory` + .d), docs/veri
 
 - `test_memory` passes; all legacy standalone tests and QEMU qtests pass.
 - Range/unmapped/RO/permission behavior pass; same functional tests across memory backends.
-- 64-bit internal interfaces vs 32-bit/4 GiB `RemoteMemory` backend capability tested: >4 GiB on
-  QemuRamBackend returns explicit `ADDRESS_ERROR` with no truncation/side effect; SystemC-only targets test
-  64-bit internally.
+- 64-bit internal interfaces vs 32-bit/4 GiB `RemoteMemory` backend capability tested: >4 GiB segment on
+  QemuRamBackend returns explicit `ADDRESS_ERROR` with no truncation/side effect for that segment; logical
+  request partial completion across an earlier committed segment is reported exactly (Option B, no rollback);
+  SystemC-only targets test 64-bit internally.
 - CPU–DMA cache visibility modes documented/tested (Simulation vs Hardware-oriented); no hardware coherency
   claim; cache-maintenance operations modeled/skipped recorded.
 - No CPU fabric claim; CPU RAM remains `qemu_direct` and documented.

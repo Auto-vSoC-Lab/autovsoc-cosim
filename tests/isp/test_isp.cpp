@@ -202,6 +202,19 @@ static void test_invalid_configs(IspModule &isp, SimpleMemory &mem)
     isp.write_reg(0x24, 1);
     CHECK_EQ(isp.read_reg(0x28), 2u);
     isp.set_limits(256, 1024);
+
+    /* frame-byte and total-pixel caps */
+    isp.reset();
+    isp.set_limits(256, 1024, 64, 65536);
+    config_isp(isp, 0x80001000u, 0x80002000u, 8, 8, 24, 24, 0, 0);
+    isp.write_reg(0x24, 1);
+    CHECK_EQ(isp.read_reg(0x28), 2u);
+    isp.reset();
+    isp.set_limits(256, 1024, 1u << 20, 16);
+    config_isp(isp, 0x80001000u, 0x80002000u, 8, 4, 24, 24, 0, 0);
+    isp.write_reg(0x24, 1);
+    CHECK_EQ(isp.read_reg(0x28), 2u);
+    isp.set_limits(256, 1024, 1u << 20, 65536);
 }
 
 static void test_missing_memory(IspModule &no_mem)
@@ -408,6 +421,60 @@ static void test_reset_during_job(IspModule &timed, SimpleMemory &mem,
     CHECK(std::memcmp(before, after, sizeof(before)) == 0);
 }
 
+static void test_timed_commit_and_reset(IspModule &timed, SimpleMemory &mem,
+                                        const TimingParams &tp2)
+{
+    uint8_t src[24];
+    for (size_t i = 0; i < sizeof(src); i++) {
+        src[i] = static_cast<uint8_t>(i + 1);
+    }
+    CHECK(mem.write(0x80001000u, src, sizeof(src)));
+
+    uint8_t sentinel[32];
+    std::memset(sentinel, 0xa5, sizeof(sentinel));
+
+    /* Case A: reset while row0 DMA-write latency is still modeled. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.set_limits(256, 1024, 1u << 20, 65536);
+    CHECK(mem.write(0x80002000u, sentinel, sizeof(sentinel)));
+    config_isp(timed, 0x80001000u, 0x80002000u, 4, 2, 12, 12, 0, 0);
+    timed.write_reg(0x24, 1);
+    sc_core::sc_start(20, sc_core::SC_NS);
+    uint8_t during[32];
+    CHECK(mem.read(0x80002000u, during, sizeof(during)));
+    CHECK(std::memcmp(during, sentinel, sizeof(sentinel)) == 0);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x28), 0u);
+    CHECK_EQ(timed.read_reg(0x30), 0u);
+    CHECK(!timed.irq());
+    uint8_t after[32];
+    CHECK(mem.read(0x80002000u, after, sizeof(after)));
+    CHECK(std::memcmp(after, sentinel, sizeof(sentinel)) == 0);
+
+    /* Case B: reset after row0 committed but before row1 is read/written. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.set_limits(256, 1024, 1u << 20, 65536);
+    CHECK(mem.write(0x80002000u, sentinel, sizeof(sentinel)));
+    config_isp(timed, 0x80001000u, 0x80002000u, 4, 2, 12, 12, 0, 0);
+    timed.write_reg(0x24, 1);
+    sc_core::sc_start(30, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x28), 0u);
+    CHECK_EQ(timed.read_reg(0x30), 0u);
+    CHECK(!timed.irq());
+    CHECK(mem.read(0x80002000u, after, sizeof(after)));
+    CHECK(std::memcmp(after, src, 12) == 0);
+    CHECK(std::memcmp(after + 12, sentinel + 12, 20) == 0);
+}
+
 static void test_trace_and_stages()
 {
     TraceSink trace(false);
@@ -454,6 +521,13 @@ int sc_main(int argc, char **argv)
     tp.process_work_units_per_sec = 0.0;
     tp.completion_ns = 50.0;
 
+    TimingParams tp2;
+    tp2.setup_ns = 0.0;
+    tp2.dma_fixed_ns = 10.0;
+    tp2.dma_bytes_per_sec = 0.0;
+    tp2.process_work_units_per_sec = 1e9;
+    tp2.completion_ns = 10.0;
+
     IspModule isp("isp", &mem);
     IspModule fail_isp("fail_isp", &fail_mem);
     IspModule timed("timed_isp", &timed_mem, &tp);
@@ -479,6 +553,7 @@ int sc_main(int argc, char **argv)
 
     test_timed_profile(timed, timed_mem, tp);
     test_reset_during_job(timed, timed_mem, tp);
+    test_timed_commit_and_reset(timed, timed_mem, tp2);
 
     if (failures == 0) {
         std::printf("ALL ISP TESTS PASSED\n");

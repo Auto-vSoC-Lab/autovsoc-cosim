@@ -8,7 +8,6 @@ namespace autovsoc {
 struct DeviceMapEntry {
     uint32_t device_id;
     const char *name;
-    uint32_t rp_dev;
     uint64_t mmio_base;
     uint64_t mmio_size;
 };
@@ -16,12 +15,12 @@ struct DeviceMapEntry {
 inline const DeviceMapEntry *device_map()
 {
     static const DeviceMapEntry table[] = {
-        {1, "HSM/SIP", 1, 0x24000000ULL, 0x1000},
-        {2, "TRNG", 2, 0x24200000ULL, 0x1000},
-        {3, "SecDebug", 3, 0x24300000ULL, 0x1000},
-        {4, "BootCtrl", 4, 0x10008000ULL, 0x1000},
-        {5, "ISP", 5, 0x22100000ULL, 0x1000},
-        {6, "LDC", 6, 0x22200000ULL, 0x1000},
+        {1, "HSM/SIP", 0x24000000ULL, 0x1000},
+        {2, "TRNG", 0x24200000ULL, 0x1000},
+        {3, "SecDebug", 0x24300000ULL, 0x1000},
+        {4, "BootCtrl", 0x10008000ULL, 0x1000},
+        {5, "ISP", 0x22100000ULL, 0x1000},
+        {6, "LDC", 0x22200000ULL, 0x1000},
     };
     return table;
 }

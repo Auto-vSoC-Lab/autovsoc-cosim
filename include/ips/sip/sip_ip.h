@@ -50,6 +50,7 @@ using SipTimingParams = TimingParams;
 class HsmModule : public sc_core::sc_module {
 public:
     static constexpr uint32_t kMaxBuf = 4096;
+    static constexpr uint32_t kHardMaxBuf = 65536;
 
     SecureMemory *mem;
     std::function<void()> on_irq_change;
@@ -115,7 +116,17 @@ public:
     }
     void set_max_buf(uint32_t max_buf)
     {
-        max_buf_ = max_buf ? max_buf : kMaxBuf;
+        if (max_buf == 0) {
+            max_buf_ = kMaxBuf;
+        } else if (max_buf > kHardMaxBuf) {
+            max_buf_ = kHardMaxBuf;
+        } else {
+            max_buf_ = max_buf;
+        }
+    }
+    void set_dma_chunk(uint32_t chunk)
+    {
+        dma_chunk_ = chunk ? chunk : 4096;
     }
     void set_timing(const SipTimingParams *t)
     {
@@ -151,6 +162,7 @@ private:
     EcdsaHardwareEngine ecdsa_;
     SimProfile profile_ = SimProfile::Functional;
     uint32_t max_buf_ = kMaxBuf;
+    uint32_t dma_chunk_ = 4096;
     uint32_t last_error_ = 0;
     sc_core::sc_time last_job_time_;
     const SipTimingParams *timing_;

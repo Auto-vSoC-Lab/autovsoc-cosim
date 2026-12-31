@@ -14,6 +14,9 @@
 #include "infrastructure/clock_domains.h"
 #include "infrastructure/reset_controller.h"
 #include "infrastructure/device_map.h"
+#include "ips/isp/isp_registers.h"
+#include "ips/ldc/ldc_registers.h"
+#include "ips/sip/sip_registers.h"
 #include "bridge_tlm.h"
 
 using namespace autovsoc;
@@ -298,6 +301,104 @@ static void test_misc()
     CHECK_EQ(cfg.ldc_max_frame_bytes, 1u << 20);
 }
 
+static void test_register_descriptors()
+{
+    size_t n = 0;
+    const RegisterDesc *d = IspRegisterBank::descriptors(n);
+    CHECK_EQ(n, 14);
+    CHECK(find_register(d, n, 0x00)->access == RegisterAccess::RW);
+    CHECK(find_register(d, n, 0x24)->access == RegisterAccess::WO);
+    CHECK(find_register(d, n, 0x28)->access == RegisterAccess::RO);
+    CHECK(find_register(d, n, 0x34)->access == RegisterAccess::W1C);
+    CHECK(find_register(d, n, 0x38) == nullptr);
+
+    IspRegisterBank isp;
+    isp.reset();
+    isp.write(0x00, 0x12345678u);
+    CHECK_EQ(isp.read(0x00), 0x12345678u);
+    isp.write(0x28, 0x3u); /* RO: model ignores writes */
+    CHECK_EQ(isp.read(0x28), 0u);
+    isp.write(0x40, 0xffffffffu); /* reserved: ignored */
+    CHECK_EQ(isp.read(0x40), 0u);
+
+    d = LdcRegisterBank::descriptors(n);
+    CHECK_EQ(n, 17);
+    CHECK(find_register(d, n, 0x30)->access == RegisterAccess::WO);
+    CHECK(find_register(d, n, 0x34)->access == RegisterAccess::RO);
+    CHECK(find_register(d, n, 0x40)->access == RegisterAccess::W1C);
+    LdcRegisterBank ldc;
+    ldc.reset();
+    ldc.write(0x28, 0xffffe000u);
+    CHECK_EQ(ldc.read(0x28), 0xffffe000u);
+
+    d = SipRegisterBank::descriptors(n);
+    CHECK_EQ(n, 15);
+    CHECK(find_register(d, n, 0x10)->access == RegisterAccess::WO);
+    CHECK(find_register(d, n, 0x28)->access == RegisterAccess::RO);
+    CHECK(find_register(d, n, 0x34)->access == RegisterAccess::W1C);
+    SipRegisterBank sip;
+    sip.reset();
+    CHECK_EQ(sip.read(0x00), SipRegisterBank::kVersion);
+    sip.write(0x14, 0x1234u);
+    CHECK_EQ(sip.read(0x14), 0x1234u);
+}
+
+static void unset_env_all()
+{
+    unsetenv("AUTOVSOC_PROFILE");
+    unsetenv("AUTOVSOC_TRACE");
+    unsetenv("AUTOVSOC_DMA_CHUNK");
+    unsetenv("AUTOVSOC_ISP_MAX_DIM");
+    unsetenv("AUTOVSOC_ISP_MAX_STRIDE");
+    unsetenv("AUTOVSOC_ISP_MAX_FRAME_BYTES");
+    unsetenv("AUTOVSOC_ISP_MAX_PIXELS");
+    unsetenv("AUTOVSOC_LDC_MAX_DIM");
+    unsetenv("AUTOVSOC_LDC_MAX_STRIDE");
+    unsetenv("AUTOVSOC_LDC_MAX_FRAME_BYTES");
+    unsetenv("AUTOVSOC_SIP_MAX_BUF");
+}
+
+static void test_env_config()
+{
+    unset_env_all();
+    SocConfig c = SocConfig::from_env();
+    CHECK(c.profile == SimProfile::Functional);
+    CHECK(!c.trace_enabled);
+    CHECK_EQ(c.isp_max_pixels, 65536u);
+    CHECK_EQ(c.isp_max_frame_bytes, 1u << 20);
+
+    setenv("AUTOVSOC_TRACE", "0", 1);
+    CHECK(!SocConfig::from_env().trace_enabled);
+    setenv("AUTOVSOC_TRACE", "yes", 1);
+    CHECK(SocConfig::from_env().trace_enabled);
+    unsetenv("AUTOVSOC_TRACE");
+
+    setenv("AUTOVSOC_PROFILE", "timed", 1);
+    c = SocConfig::from_env();
+    CHECK(c.profile == SimProfile::Timed);
+    CHECK(c.isp.setup_ns > 0.0);
+    unsetenv("AUTOVSOC_PROFILE");
+
+    setenv("AUTOVSOC_DMA_CHUNK", "8192", 1);
+    CHECK_EQ(SocConfig::from_env().dma_chunk, 8192u);
+    setenv("AUTOVSOC_DMA_CHUNK", "999999999", 1);
+    CHECK_EQ(SocConfig::from_env().dma_chunk, SocConfig::kHardMaxDmaChunk);
+    setenv("AUTOVSOC_DMA_CHUNK", "-1", 1);
+    CHECK_EQ(SocConfig::from_env().dma_chunk, 4096u);
+    setenv("AUTOVSOC_DMA_CHUNK", "12abc", 1);
+    CHECK_EQ(SocConfig::from_env().dma_chunk, 4096u);
+    unsetenv("AUTOVSOC_DMA_CHUNK");
+
+    setenv("AUTOVSOC_ISP_MAX_PIXELS", "999999999", 1);
+    CHECK_EQ(SocConfig::from_env().isp_max_pixels,
+             SocConfig::kHardMaxPixels);
+    unsetenv("AUTOVSOC_ISP_MAX_PIXELS");
+    setenv("AUTOVSOC_SIP_MAX_BUF", "999999999", 1);
+    CHECK_EQ(SocConfig::from_env().sip_max_buf, SocConfig::kHardMaxSipBuf);
+    unsetenv("AUTOVSOC_SIP_MAX_BUF");
+    unset_env_all();
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -305,6 +406,8 @@ int sc_main(int argc, char **argv)
     test_bridge();
     test_dma();
     test_misc();
+    test_register_descriptors();
+    test_env_config();
     if (failures == 0) {
         std::printf("ALL COMMON TESTS PASSED\n");
         return 0;

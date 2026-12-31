@@ -6,7 +6,7 @@ Answer: **No.** The specs are a SystemC functional co-simulation model (host-sid
 Remote-Port transport). They are a good **contract seed** for RTL (register ABI, algorithms, golden data,
 IRQ/reset semantics) but deliberately lack the microarchitecture / bus / timing / verification layer that
 production RTL requires. This file is the checklist of what transfers and what must be added per IP.
-Companion: `docs/limitations` (planned Phase 5) will record the open items; this file records the gaps now.
+Companion: `../architecture/limitations.md` records the open items; this file records the gaps now.
 
 ## How to read this
 

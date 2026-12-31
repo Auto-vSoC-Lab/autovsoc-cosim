@@ -137,6 +137,20 @@ Functional immediate read-after-write compatibility is exercised by the SystemC 
   `last_job_time()` and IRQ assertion time; output visible before IRQ).
 - LDC 4x4 timed test: `170 ns`; SIP SHA-256 3-byte timed test: `170 ns`.
 
+## 8a. Post-review hardening (2026-12-31)
+
+- Timed profile output commit ordering fixed: ISP/LDC/SIP compute locally, wait modeled
+  read/processing/DMA-write latency with generation checks, then commit output to guest
+  memory and wait completion before publishing DONE/result/IRQ. Reset during a modeled
+  wait cancels before pending output commit (tests added for ISP/LDC/SIP at processing,
+  DMA-write and completion phases; destination sentinel checks).
+- Resource limits hardened: 64-bit row/frame/pixel products, ISP frame-byte and total-pixel
+  caps, strict env parsing (negative/trailing rejected), hard maxima in `SocConfig`,
+  `AUTOVSOC_TRACE` boolean parsing, `dma_chunk` injected into all IPs.
+- `DmaChannel` timing ownership clarified (IP owns timing; no double count).
+- Tests added for register descriptor metadata vs runtime behavior and env config
+  validation in `test_common`; `DeviceMapEntry.rp_dev` duplicate field removed.
+
 ## 9. Known limitations / TBDs
 
 See `../architecture/limitations.md` (no cycle accuracy, legacy Remote-Port boundary,

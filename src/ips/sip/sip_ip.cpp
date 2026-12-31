@@ -166,6 +166,8 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
     uint64_t read_bytes = 0;
     uint64_t write_bytes = 0;
     double work_units = 0;
+    std::vector<uint8_t> out_data;
+    const uint32_t out_addr = ctx.dest_addr;
 
     auto cancelled = [&]() { return ExecResult{0, true}; };
 
@@ -179,7 +181,9 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         }
     }
 
-    DmaChannel dma(mem, 4096, &tp);
+    // DMA delay is modeled once by the IP timing model (DmaChannel is
+    // constructed without a timing pointer).
+    DmaChannel dma(mem, dma_chunk_);
     auto read_ok = [&](uint32_t addr, void *dst, size_t n) -> bool {
         if (n == 0) {
             return true;
@@ -190,20 +194,9 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         }
         return r.ok();
     };
-    auto write_ok = [&](uint32_t addr, const void *src, size_t n) -> bool {
-        if (n == 0) {
-            return true;
-        }
-        DmaResult r = dma.write(addr, src, n);
-        if (r.ok()) {
-            write_bytes += n;
-        }
-        return r.ok();
-    };
 
     uint8_t key[KeyVault::kMaxKey];
     CleanseGuard key_guard{key, sizeof(key)};
-    bool have_key = false;
 
     switch (cmd) {
     case AUTOVSOC_SEC_HSM_CMD_LOAD_KEY: {
@@ -229,10 +222,9 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             break;
         }
         std::vector<uint8_t> src(len);
-        uint8_t dst[32];
+        out_data.resize(32);
         bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  sha_.compute(src.data(), len, dst) &&
-                  write_ok(ctx.dest_addr, dst, sizeof(dst));
+                  sha_.compute(src.data(), len, out_data.data());
         rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
         work_units = len;
         break;
@@ -248,12 +240,10 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         }
         size_t klen = 0;
         kv_.get(slot, key, &klen);
-        have_key = true;
         std::vector<uint8_t> src(len);
-        uint8_t dst[32];
+        out_data.resize(32);
         bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  hmac_.hmac(key, klen, src.data(), len, dst) &&
-                  write_ok(ctx.dest_addr, dst, sizeof(dst));
+                  hmac_.hmac(key, klen, src.data(), len, out_data.data());
         rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
         work_units = len;
         break;
@@ -280,16 +270,14 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             break;
         }
         kv_.get(slot, key, nullptr);
-        have_key = true;
         uint8_t iv[16];
         CleanseGuard iv_guard{iv, sizeof(iv)};
         std::vector<uint8_t> src(len);
-        std::vector<uint8_t> dst(len);
+        out_data.resize(len);
         const uint32_t iv_addr = ctx.src_addr + len;
         bool ok = read_ok(ctx.src_addr, src.data(), len) &&
                   read_ok(iv_addr, iv, sizeof(iv)) &&
-                  aes_.ctr(key, klen, iv, src.data(), dst.data(), len) &&
-                  write_ok(ctx.dest_addr, dst.data(), len);
+                  aes_.ctr(key, klen, iv, src.data(), out_data.data(), len);
         rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
         work_units = len;
         break;
@@ -309,12 +297,10 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             break;
         }
         kv_.get(slot, key, nullptr);
-        have_key = true;
         std::vector<uint8_t> src(len ? len : 1);
-        uint8_t tag[16];
+        out_data.resize(16);
         bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  aes_.cmac(key, klen, src.data(), len, tag) &&
-                  write_ok(ctx.dest_addr, tag, sizeof(tag));
+                  aes_.cmac(key, klen, src.data(), len, out_data.data());
         rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
         work_units = len;
         break;
@@ -349,14 +335,22 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         rc = AUTOVSOC_SEC_RES_BAD_CMD;
         break;
     }
-    (void)have_key;
 
+    if (rc != AUTOVSOC_SEC_RES_OK) {
+        out_data.clear();
+    }
+    if (!out_data.empty()) {
+        write_bytes = out_data.size();
+    }
+
+    // Timed profile: finish modeled read/processing/DMA-write latency before
+    // committing output bytes to guest memory. A reset during any modeled
+    // wait cancels the job without committing pending output.
     if (timed) {
         const sc_core::sc_time stages[] = {
             dma_delay(read_bytes, tp),
             stage_delay(work_units, tp),
             dma_delay(write_bytes, tp),
-            ns_delay(tp.completion_ns),
         };
         for (const sc_core::sc_time &d : stages) {
             if (d != sc_core::SC_ZERO_TIME) {
@@ -365,6 +359,23 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             if (!sched_.current(ctx.generation)) {
                 return cancelled();
             }
+        }
+    }
+
+    if (rc == AUTOVSOC_SEC_RES_OK && !out_data.empty()) {
+        DmaResult wr = dma.write(out_addr, out_data.data(), out_data.size());
+        if (!wr.ok()) {
+            rc = AUTOVSOC_SEC_RES_CRYPTO;
+        }
+    }
+
+    if (timed) {
+        const sc_core::sc_time d = ns_delay(tp.completion_ns);
+        if (d != sc_core::SC_ZERO_TIME) {
+            wait(d);
+        }
+        if (!sched_.current(ctx.generation)) {
+            return cancelled();
         }
     }
     return ExecResult{rc, false};

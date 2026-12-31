@@ -34,6 +34,11 @@ test for this rule.
 - Worker waits modeled delays between stages (`T_job = T_setup + T_dma_read + T_processing + T_dma_write + T_completion`;
   `T_dma = T_fixed_overhead + bytes / bytes_per_sec`; `T_stage = T_stage_setup + work_units / work_units_per_sec`);
   round deterministically to simulator time resolution (ns).
+- **Output commit ordering:** IPS/ LDC/SIP compute into local buffers, wait the modeled read/processing/DMA-write
+  latency (checking generation after every wait), and only then commit output bytes to guest memory; completion
+  latency is waited before publishing DONE/result/IRQ. Output is therefore not visible while the DMA-write phase
+  is still pending. A reset during a modeled wait cancels the job before pending output is committed; rows/chunks
+  already committed by earlier completed rows/chunks remain (no rollback implied).
 - BUSY is observable externally/internally per IP definition (update status bit as defined; internal `IpJobState`).
 - Completion publishes output/result/status first, then IRQ status, then invokes `on_irq_change`.
 - A command while BUSY is rejected/ignored without mutating active job context/registers (trace `JobRejectedBusy`).
@@ -43,10 +48,10 @@ test for this rule.
 Decide once per layer and keep consistent:
 - TLM `b_transport` calls return/accumulate delay in the `sc_time& delay` argument (register access delay only in
   timed profile; zero in functional).
-- IP computation/DMA timing is consumed by the worker with `wait(sc_time)` in timed profile; functional profile uses
-  the job-executor fast path with zero modeled time.
-- Do not double count: DMA delay is modeled once (channel/timing model), not both in the TLM delay and worker wait.
-- Do not use host wall clock for simulation assertions; assert `sc_time_stamp()`.
+- IP computation/DMA timing is owned by the IP timing model and consumed by the worker with `wait(sc_time)` in
+  timed profile; functional profile uses the job-executor fast path with zero modeled time.
+- IPs construct `DmaChannel` without a `TimingParams` pointer so DMA delay is not computed twice; `DmaResult.delay`
+  is only populated when a caller explicitly passes timing params (covered by `test_common`).
 
 ## 5. IRQ contract
 
@@ -73,25 +78,32 @@ Decide once per layer and keep consistent:
 ## 7. Clock domains
 
 - Named configuration domains: `isp_clk`, `ldc_clk`, `sip_clk`, optional `soc_bus_clk`; shared default source allowed.
-- Periods are `TBD` simulation estimates in `SocConfig`; do not hardcode silicon rates.
+- `ClockDomainConfig` is **metadata only** in this milestone (no `sc_clock`/`sc_in<bool>` ports, no clock gating,
+  no cycle-based sequencing). Periods are `TBD` simulation estimates; do not hardcode silicon rates and do not
+  describe the model as cycle-accurate.
 - Timed profile derives per-IP delays from configured timing parameters; functional profile ignores modeled delays.
+- A future clocked-hardware milestone would connect IPs to real clock/reset ports through a common interface; the
+  current behavioral/timing model remains independent of that layer.
 
 ## 8. Resource limits
 
-- New bounds (e.g. ISP max stride, LDC max frame bytes, SIP max buffer) are configurable simulation-model resource
-  limits; document default, external error mapping (existing error bits/result codes), compatibility impact, and
-  keep all existing QEMU qtest configurations accepted.
-- Guest-controlled sizes are validated (64-bit arithmetic) before allocation; failure after partial output writes
-  leaves already-written bytes but never reports success (no rollback implied).
+- Bounds (ISP max dim/stride/frame bytes/max pixels, LDC max dim/stride/frame bytes, SIP max buffer) are
+  configurable simulation-model resource limits; rejects map to existing error bits/result codes.
+- Guest-controlled sizes and products (`w*bpp`, `stride*h`, `w*h`) are validated in 64-bit before allocation;
+  failure after partial output writes leaves already-written bytes but never reports success (no rollback).
+- Environment values are validated (strict unsigned parse; negative/trailing garbage rejected) and clamped to
+  hard maxima in `SocConfig` (`kHardMax*`): dim ≤ 4096, stride ≤ 1 MiB, frame ≤ 16 MiB, pixels ≤ 1 Mi pixels,
+  SIP buffer ≤ 64 KiB, DMA chunk ≤ 64 KiB. `AUTOVSOC_TRACE` is parsed as a boolean (`0/false/off/no` = off).
+- `DmaChannel` chunk size is injected into each IP via `set_dma_chunk(SocConfig::dma_chunk)`.
 
-## 9. Current baseline gaps (see `current-state.md`)
+## 9. Implemented status (2026-12-31)
 
-- ISP/LDC/HSM run inline in `write_reg()`; no BUSY visibility, no timing profile, no `on_irq_change` callback.
-- IRQ wires refresh only after MMIO access or reset.
-- `RegTlmBridge` now validates payload/command/range and `RemoteMemory` rejects null/out-of-range transfers
-  (hardening 2026-12-31), but the bridge still uses host-endian `memcpy` and has no configurable access delay;
-  `RemoteMemory` discards per-chunk TLM delay and byte accounting via `SecureMemory` bool cannot report partial
-  bytes in a failing chunk.
-- Hardening 2026-12-31: HSM AES-CTR validates source/IV/destination in 64-bit; Key Vault uses `OPENSSL_cleanse`;
-  BootCtrl/RemoteOtp propagates OTP failures to `BAD_ARG` and clears the digest at START.
-- BootCtrl's `hmac_boot` overlap with asynchronous SIP commands remains undefined until Phase 4.
+- ISP/LDC/SIP are async worker subsystems with BUSY, timed waits, generation-safe reset cancellation and
+  event-driven `on_irq_change`; functional profile completes visibly before the MMIO write returns.
+- `RegTlmBridge` validates payload/command/byte-enables/streaming-width/range, uses explicit little-endian
+  access and adds optional `reg_access_ns` delay; `RemoteMemory` rejects null/out-of-range transfers and
+  discards per-chunk TLM delay (documented limitation; `SecureMemory` bool cannot report partial bytes).
+- HSM AES-CTR validates source/IV/destination in 64-bit; Key Vault uses `OPENSSL_cleanse`; BootCtrl/RemoteOtp
+  propagates OTP failures to `BAD_ARG` and clears the digest at START.
+- `hmac_boot()` returns false while SIP is Busy/Accepted or in Reset; otherwise synchronous read-only Key Vault
+  access (documented and tested).

@@ -135,8 +135,8 @@ LdcModule::RunOutcome LdcModule::run_job(const LdcJobContext &ctx, bool timed,
         ctx.dest_w > max_dim_ || ctx.dest_h > max_dim_) {
         return fail(3);
     }
-    if (ctx.src_stride < ctx.src_w * 3u ||
-        ctx.dest_stride < ctx.dest_w * 3u) {
+    if (ctx.src_stride < static_cast<uint64_t>(ctx.src_w) * 3u ||
+        ctx.dest_stride < static_cast<uint64_t>(ctx.dest_w) * 3u) {
         return fail(4);
     }
     if (ctx.src_stride > max_stride_ || ctx.dest_stride > max_stride_) {
@@ -157,12 +157,17 @@ LdcModule::RunOutcome LdcModule::run_job(const LdcJobContext &ctx, bool timed,
 
     std::vector<uint8_t> src(static_cast<size_t>(src_bytes));
     std::vector<uint8_t> dst(static_cast<size_t>(dst_bytes), 0);
-    DmaChannel dma(mem, 4096, &tp);
+    DmaChannel dma(mem, dma_chunk_);
 
     if (timed && !wait_gen(ns_delay(tp.setup_ns), ctx.generation)) {
         return RunOutcome::Cancelled;
     }
 
+    /* Timed profile: model DMA read latency before consuming the source and
+       processing/DMA write latency before committing the destination. */
+    if (timed && !wait_gen(dma_delay(src_bytes, tp), ctx.generation)) {
+        return RunOutcome::Cancelled;
+    }
     trace(TraceEvent::DmaReadStart, ctx.generation, 0, ctx.src_addr,
           static_cast<uint32_t>(src_bytes));
     DmaResult rr = dma.read(ctx.src_addr, src.data(), src.size());
@@ -173,9 +178,6 @@ LdcModule::RunOutcome LdcModule::run_job(const LdcJobContext &ctx, bool timed,
     }
     trace(TraceEvent::DmaReadDone, ctx.generation, 0, ctx.src_addr,
           static_cast<uint32_t>(src_bytes));
-    if (timed && !wait_gen(dma_delay(src_bytes, tp), ctx.generation)) {
-        return RunOutcome::Cancelled;
-    }
 
     for (uint32_t py = 0; py < ctx.dest_h; py++) {
         for (uint32_t dx = 0; dx < ctx.dest_w; dx++) {
@@ -198,6 +200,9 @@ LdcModule::RunOutcome LdcModule::run_job(const LdcJobContext &ctx, bool timed,
                   ctx.generation)) {
         return RunOutcome::Cancelled;
     }
+    if (timed && !wait_gen(dma_delay(dst_bytes, tp), ctx.generation)) {
+        return RunOutcome::Cancelled;
+    }
 
     trace(TraceEvent::DmaWriteStart, ctx.generation, 0, ctx.dest_addr,
           static_cast<uint32_t>(dst_bytes));
@@ -209,9 +214,6 @@ LdcModule::RunOutcome LdcModule::run_job(const LdcJobContext &ctx, bool timed,
     }
     trace(TraceEvent::DmaWriteDone, ctx.generation, 0, ctx.dest_addr,
           static_cast<uint32_t>(dst_bytes));
-    if (timed && !wait_gen(dma_delay(dst_bytes, tp), ctx.generation)) {
-        return RunOutcome::Cancelled;
-    }
 
     if (timed && !wait_gen(ns_delay(tp.completion_ns), ctx.generation)) {
         return RunOutcome::Cancelled;

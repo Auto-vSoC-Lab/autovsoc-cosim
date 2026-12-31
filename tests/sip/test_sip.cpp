@@ -570,6 +570,63 @@ static void test_trace_no_key_bytes(HsmModule &hsm, SimpleMemory &mem)
     hsm.reset();
 }
 
+static void test_timed_commit_and_reset(HsmModule &timed, SimpleMemory &mem,
+                                        const TimingParams &tp2)
+{
+    const uint32_t scratch = 0x80020000u;
+    CHECK(mem.write(scratch, (const uint8_t *)"abc", 3));
+    uint8_t sentinel[32];
+    std::memset(sentinel, 0xa5, sizeof(sentinel));
+
+    /* Case A: reset during modeled DMA-write latency -> no output commit. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.write_reg(0x2c, 1);
+    CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x18, scratch + 0x100);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_SHA256);
+    CHECK(timed.state() == IpJobState::Busy);
+    sc_core::sc_start(15, sc_core::SC_NS);
+    uint8_t during[32];
+    CHECK(mem.read(scratch + 0x100, during, sizeof(during)));
+    CHECK(std::memcmp(during, sentinel, sizeof(sentinel)) == 0);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x0c), 0u);
+    CHECK_EQ(timed.read_reg(0x28), 0u);
+    CHECK_EQ(timed.read_reg(0x2c), 0u);
+    CHECK(!timed.irq());
+    uint8_t after[32];
+    CHECK(mem.read(scratch + 0x100, after, sizeof(after)));
+    CHECK(std::memcmp(after, sentinel, sizeof(sentinel)) == 0);
+
+    /* Case B: reset during completion wait after output commit -> output
+       remains (no rollback) but DONE/IRQ is not published. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.write_reg(0x2c, 1);
+    CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x18, scratch + 0x100);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_SHA256);
+    sc_core::sc_start(28, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x0c), 0u);
+    CHECK_EQ(timed.read_reg(0x28), 0u);
+    CHECK_EQ(timed.read_reg(0x2c), 0u);
+    CHECK(!timed.irq());
+    CHECK(mem.read(scratch + 0x100, after, sizeof(after)));
+    CHECK(std::memcmp(after, sha_abc, 32) == 0);
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -585,6 +642,13 @@ int sc_main(int argc, char **argv)
     tp.dma_bytes_per_sec = 0.0;
     tp.process_work_units_per_sec = 0.0;
     tp.completion_ns = 50.0;
+
+    TimingParams tp2;
+    tp2.setup_ns = 0.0;
+    tp2.dma_fixed_ns = 10.0;
+    tp2.dma_bytes_per_sec = 0.0;
+    tp2.process_work_units_per_sec = 1e9;
+    tp2.completion_ns = 10.0;
 
     HsmModule hsm("hsm", &mem);
     HsmModule fail_hsm("fail_hsm", &fail_mem);
@@ -603,6 +667,7 @@ int sc_main(int argc, char **argv)
     test_reset_zeroization(hsm, mem);
     test_trace_no_key_bytes(hsm, mem);
     test_busy_and_reset(timed, timed_mem, tp);
+    test_timed_commit_and_reset(timed, timed_mem, tp2);
 
     if (failures == 0) {
         std::printf("ALL SIP TESTS PASSED\n");

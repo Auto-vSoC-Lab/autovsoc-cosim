@@ -1,8 +1,8 @@
 # BootCtrl hardware IP specification
 
-Status: baseline documented; target = separate device + OTP hardening (Phase 4/5 planned)
+Status: implemented (2026-12-31; separate device + OTP failure propagation/digest policy)
 Date: 2026-12-31
-Implementation files: `include/bootctrl_module.h`, `src/bootctrl_module.cpp`, `RemoteOtp` in `src/bridge_tlm.h`
+Implementation files: `include/devices/bootctrl_module.h`, `src/devices/bootctrl_module.cpp`, `RemoteOtp` in `src/bridge_tlm.h`
 Normative register map: `../register-maps/bootctrl.md`
 Device ID 4, MMIO base `0x1000_8000`, size `0x1000`, IRQ wire 5.
 

@@ -152,12 +152,16 @@ struct AutoVSocCosimTop : sc_module {
 
         /* Simulation profile and model resource limits from SocConfig. */
         isp.set_profile(cfg_.profile);
-        isp.set_limits(cfg_.isp_max_dim, cfg_.isp_max_stride);
+        isp.set_limits(cfg_.isp_max_dim, cfg_.isp_max_stride,
+                       cfg_.isp_max_frame_bytes, cfg_.isp_max_pixels);
+        isp.set_dma_chunk(cfg_.dma_chunk);
         ldc.set_profile(cfg_.profile);
         ldc.set_limits(cfg_.ldc_max_dim, cfg_.ldc_max_stride,
                        cfg_.ldc_max_frame_bytes);
+        ldc.set_dma_chunk(cfg_.dma_chunk);
         hsm.set_profile(cfg_.profile);
         hsm.set_max_buf(cfg_.sip_max_buf);
+        hsm.set_dma_chunk(cfg_.dma_chunk);
 
         /* Initial reset before IRQ callbacks are attached (elaboration-time
            reset must not write SystemC signals). */

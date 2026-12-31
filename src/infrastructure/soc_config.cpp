@@ -1,5 +1,7 @@
 #include "infrastructure/soc_config.h"
 
+#include <cerrno>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 
@@ -7,18 +9,59 @@ namespace autovsoc {
 
 namespace {
 
-uint32_t env_u32(const char *name, uint32_t def)
+uint64_t clamp_u64(uint64_t v, uint64_t lo, uint64_t hi)
+{
+    if (v < lo) {
+        return lo;
+    }
+    if (v > hi) {
+        return hi;
+    }
+    return v;
+}
+
+// Strict unsigned integer parse: rejects negative values, trailing
+// characters and overflow; returns def on any invalid input.
+uint64_t env_u64(const char *name, uint64_t def)
 {
     const char *v = std::getenv(name);
     if (!v || !*v) {
         return def;
     }
-    char *end = nullptr;
-    unsigned long long x = std::strtoull(v, &end, 0);
-    if (end == v) {
+    const char *p = v;
+    while (*p && std::isspace(static_cast<unsigned char>(*p))) {
+        ++p;
+    }
+    if (*p == '-') {
         return def;
     }
-    return static_cast<uint32_t>(x);
+    errno = 0;
+    char *end = nullptr;
+    const unsigned long long x = std::strtoull(p, &end, 0);
+    if (end == p || errno == ERANGE) {
+        return def;
+    }
+    while (*end && std::isspace(static_cast<unsigned char>(*end))) {
+        ++end;
+    }
+    if (*end != '\0') {
+        return def;
+    }
+    return static_cast<uint64_t>(x);
+}
+
+bool env_bool(const char *name, bool def)
+{
+    const char *v = std::getenv(name);
+    if (!v || !*v) {
+        return def;
+    }
+    if (std::strcmp(v, "0") == 0 || std::strcmp(v, "false") == 0 ||
+        std::strcmp(v, "FALSE") == 0 || std::strcmp(v, "off") == 0 ||
+        std::strcmp(v, "no") == 0) {
+        return false;
+    }
+    return true;
 }
 
 void apply_timed_estimates(TimingParams &p)
@@ -45,18 +88,32 @@ SocConfig SocConfig::from_env()
         apply_timed_estimates(c.sip);
         apply_timed_estimates(c.soc);
     }
-    const char *trace = std::getenv("AUTOVSOC_TRACE");
-    c.trace_enabled = trace && *trace;
+    c.trace_enabled = env_bool("AUTOVSOC_TRACE", false);
 
-    c.dma_chunk = env_u32("AUTOVSOC_DMA_CHUNK", c.dma_chunk);
-    c.isp_max_dim = env_u32("AUTOVSOC_ISP_MAX_DIM", c.isp_max_dim);
-    c.isp_max_stride = env_u32("AUTOVSOC_ISP_MAX_STRIDE", c.isp_max_stride);
-    c.ldc_max_dim = env_u32("AUTOVSOC_LDC_MAX_DIM", c.ldc_max_dim);
-    c.ldc_max_stride = env_u32("AUTOVSOC_LDC_MAX_STRIDE", c.ldc_max_stride);
-    c.ldc_max_frame_bytes =
-        env_u32("AUTOVSOC_LDC_MAX_FRAME_BYTES",
-                static_cast<uint32_t>(c.ldc_max_frame_bytes));
-    c.sip_max_buf = env_u32("AUTOVSOC_SIP_MAX_BUF", c.sip_max_buf);
+    c.dma_chunk = static_cast<uint32_t>(clamp_u64(
+        env_u64("AUTOVSOC_DMA_CHUNK", c.dma_chunk), 1,
+        kHardMaxDmaChunk));
+    c.isp_max_dim = static_cast<uint32_t>(clamp_u64(
+        env_u64("AUTOVSOC_ISP_MAX_DIM", c.isp_max_dim), 1, kHardMaxDim));
+    c.isp_max_stride = static_cast<uint32_t>(clamp_u64(
+        env_u64("AUTOVSOC_ISP_MAX_STRIDE", c.isp_max_stride), 1,
+        kHardMaxStride));
+    c.isp_max_frame_bytes = clamp_u64(
+        env_u64("AUTOVSOC_ISP_MAX_FRAME_BYTES", c.isp_max_frame_bytes), 1,
+        kHardMaxFrameBytes);
+    c.isp_max_pixels = clamp_u64(
+        env_u64("AUTOVSOC_ISP_MAX_PIXELS", c.isp_max_pixels), 1,
+        kHardMaxPixels);
+    c.ldc_max_dim = static_cast<uint32_t>(clamp_u64(
+        env_u64("AUTOVSOC_LDC_MAX_DIM", c.ldc_max_dim), 1, kHardMaxDim));
+    c.ldc_max_stride = static_cast<uint32_t>(clamp_u64(
+        env_u64("AUTOVSOC_LDC_MAX_STRIDE", c.ldc_max_stride), 1,
+        kHardMaxStride));
+    c.ldc_max_frame_bytes = clamp_u64(
+        env_u64("AUTOVSOC_LDC_MAX_FRAME_BYTES", c.ldc_max_frame_bytes), 1,
+        kHardMaxFrameBytes);
+    c.sip_max_buf = static_cast<uint32_t>(clamp_u64(
+        env_u64("AUTOVSOC_SIP_MAX_BUF", c.sip_max_buf), 1, kHardMaxSipBuf));
     return c;
 }
 

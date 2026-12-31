@@ -16,6 +16,9 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   generic StreamID. SMMU/fabric behavior is POC QEMU-machine behavior.
 - Legacy negotiated Remote-Port v4.x busaccess path: no byte enables, ATS/PASID,
   extended attributes or generalized master-ID propagation on the external boundary.
+- Clock domains are metadata only (`ClockDomainConfig` names/periods): IPs have no
+  `sc_clock`/`sc_in<bool>` clock/reset ports, no clock gating, handshake or backpressure;
+  timed arithmetic uses `wait(sc_time)`. The model is not cycle-accurate.
 - Single SystemC client per QEMU run.
 
 ## Timing model
@@ -27,18 +30,32 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - `RemoteMemory` discards per-chunk TLM delay; `SecureMemory::read/write` returns bool,
   so exact partial-byte accounting inside a failing chunk is unavailable. `DmaResult`
   counts only completed chunks.
+- Timed profile computes into local buffers, waits modeled read/processing/DMA-write
+  latency (checking generation after each wait), then commits output and waits completion
+  before publishing DONE/result/IRQ. Reset during a modeled wait cancels before pending
+  output commit; rows/chunks already committed (ISP per-row) remain (no rollback).
+- IPs own DMA timing via `dma_delay()`; `DmaChannel` is constructed without a timing
+  pointer so `DmaResult.delay` is not double-computed (it stays available when a caller
+  passes timing params).
 - A delayed Timed-profile QEMU qtest scenario (polling loop) is a QEMU-side follow-up;
-  the SystemC standalone tests cover timed BUSY/completion/IRQ ordering.
+  the SystemC standalone tests cover timed BUSY/completion/IRQ ordering and reset during
+  setup/processing/DMA-write/completion phases.
 
 ## Model resource limits (not hardware ABI)
 
-- `isp_max_dim = 256`, `isp_max_stride = 1024`
+- `isp_max_dim = 256`, `isp_max_stride = 1024`, `isp_max_frame_bytes = 1 MiB`,
+  `isp_max_pixels = 65536`
 - `ldc_max_dim = 256`, `ldc_max_stride = 1024`, `ldc_max_frame_bytes = 1 MiB`
 - `sip_max_buf = 4096`, `dma_chunk = 4096`
+- Environment values are strictly parsed (negative/trailing characters rejected) and
+  clamped to hard maxima (`SocConfig::kHardMax*`: dim ≤ 4096, stride ≤ 1 MiB,
+  frame ≤ 16 MiB, pixels ≤ 1 Mi pixels, SIP buffer ≤ 64 KiB, DMA chunk ≤ 64 KiB).
 - Rejects map to the existing ERROR status / HSM result code. Configurable through
-  `AUTOVSOC_ISP_MAX_DIM`, `AUTOVSOC_ISP_MAX_STRIDE`, `AUTOVSOC_LDC_MAX_DIM`,
-  `AUTOVSOC_LDC_MAX_STRIDE`, `AUTOVSOC_LDC_MAX_FRAME_BYTES`,
-  `AUTOVSOC_SIP_MAX_BUF`, `AUTOVSOC_DMA_CHUNK`.
+  `AUTOVSOC_ISP_MAX_DIM`, `AUTOVSOC_ISP_MAX_STRIDE`, `AUTOVSOC_ISP_MAX_FRAME_BYTES`,
+  `AUTOVSOC_ISP_MAX_PIXELS`, `AUTOVSOC_LDC_MAX_DIM`, `AUTOVSOC_LDC_MAX_STRIDE`,
+  `AUTOVSOC_LDC_MAX_FRAME_BYTES`, `AUTOVSOC_SIP_MAX_BUF`, `AUTOVSOC_DMA_CHUNK`.
+- `SocConfig::dma_chunk` is injected into each IP (`set_dma_chunk`).
+- `AUTOVSOC_TRACE` is a boolean; `0`/`false`/`off`/`no` disable it.
 - LDC loads the full source frame and writes the full destination frame (bounded by
   `ldc_max_frame_bytes`; future tiled/cache extension point).
 - Partial output: a failing DMA write can leave already-written guest bytes; the job is

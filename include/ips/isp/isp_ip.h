@@ -69,10 +69,18 @@ public:
     {
         profile_ = p;
     }
-    void set_limits(uint32_t max_dim, uint32_t max_stride)
+    void set_limits(uint32_t max_dim, uint32_t max_stride,
+                    uint64_t max_frame_bytes = 1u << 20,
+                    uint64_t max_pixels = 65536)
     {
         max_dim_ = max_dim ? max_dim : kMaxDim;
         max_stride_ = max_stride ? max_stride : 1024;
+        max_frame_bytes_ = max_frame_bytes ? max_frame_bytes : (1u << 20);
+        max_pixels_ = max_pixels ? max_pixels : 65536;
+    }
+    void set_dma_chunk(uint32_t chunk)
+    {
+        dma_chunk_ = chunk ? chunk : 4096;
     }
     void set_timing(const IspTimingParams *t)
     {
@@ -103,6 +111,9 @@ private:
     SimProfile profile_ = SimProfile::Functional;
     uint32_t max_dim_ = kMaxDim;
     uint32_t max_stride_ = 1024;
+    uint64_t max_frame_bytes_ = 1u << 20;
+    uint64_t max_pixels_ = 65536;
+    uint32_t dma_chunk_ = 4096;
     uint32_t last_error_ = 0;
     sc_core::sc_time last_job_time_;
     const IspTimingParams *timing_;

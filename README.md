@@ -155,10 +155,11 @@ SystemC-backed window.)
   `AUTOVSOC_PROFILE=timed` (opt-in; BUSY observable, modeled stage/DMA delays,
   event-driven IRQ callbacks). `AUTOVSOC_TRACE=<non-empty>` enables structured
   trace events to stderr (never key bytes or payload dumps).
-- Model resource limits (simulation constraints, not hardware ABI limits):
-  `AUTOVSOC_ISP_MAX_DIM`, `AUTOVSOC_ISP_MAX_STRIDE`, `AUTOVSOC_LDC_MAX_DIM`,
-  `AUTOVSOC_LDC_MAX_STRIDE`, `AUTOVSOC_LDC_MAX_FRAME_BYTES`,
-  `AUTOVSOC_SIP_MAX_BUF`, `AUTOVSOC_DMA_CHUNK`.
+- Model resource limits (simulation constraints, not hardware ABI limits; environment
+  values are validated and clamped to hard maxima):
+  `AUTOVSOC_ISP_MAX_DIM`, `AUTOVSOC_ISP_MAX_STRIDE`, `AUTOVSOC_ISP_MAX_FRAME_BYTES`,
+  `AUTOVSOC_ISP_MAX_PIXELS`, `AUTOVSOC_LDC_MAX_DIM`, `AUTOVSOC_LDC_MAX_STRIDE`,
+  `AUTOVSOC_LDC_MAX_FRAME_BYTES`, `AUTOVSOC_SIP_MAX_BUF`, `AUTOVSOC_DMA_CHUNK`.
 - No cycle-accurate timing, silicon-security, or cryptographic side-channel claims.
 
 ## Limitations

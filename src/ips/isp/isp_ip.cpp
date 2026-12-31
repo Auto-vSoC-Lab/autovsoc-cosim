@@ -140,18 +140,29 @@ IspModule::RunOutcome IspModule::run_job(const IspJobContext &ctx, bool timed,
     if (w == 0 || h == 0 || w > max_dim_ || h > max_dim_) {
         return fail(4);
     }
-    if (ctx.src_stride < w * bpp_in || ctx.dest_stride < w * bpp_out) {
+    const uint64_t src_row_bytes = static_cast<uint64_t>(w) * bpp_in;
+    const uint64_t dst_row_bytes = static_cast<uint64_t>(w) * bpp_out;
+    if (ctx.src_stride < src_row_bytes || ctx.dest_stride < dst_row_bytes) {
         return fail(5);
     }
     if (ctx.src_stride > max_stride_ || ctx.dest_stride > max_stride_) {
         return fail(6);
     }
-    if (static_cast<uint64_t>(ctx.src_addr) +
-            static_cast<uint64_t>(ctx.src_stride) * h > 0x100000000ULL) {
+    const uint64_t pixels = static_cast<uint64_t>(w) * h;
+    const uint64_t src_frame_bytes =
+        static_cast<uint64_t>(ctx.src_stride) * h;
+    const uint64_t dst_frame_bytes =
+        static_cast<uint64_t>(ctx.dest_stride) * h;
+    if (pixels > max_pixels_ || src_frame_bytes > max_frame_bytes_ ||
+        dst_frame_bytes > max_frame_bytes_) {
+        return fail(6);
+    }
+    if (static_cast<uint64_t>(ctx.src_addr) + src_frame_bytes >
+        0x100000000ULL) {
         return fail(7);
     }
-    if (static_cast<uint64_t>(ctx.dest_addr) +
-            static_cast<uint64_t>(ctx.dest_stride) * h > 0x100000000ULL) {
+    if (static_cast<uint64_t>(ctx.dest_addr) + dst_frame_bytes >
+        0x100000000ULL) {
         return fail(8);
     }
 
@@ -162,7 +173,7 @@ IspModule::RunOutcome IspModule::run_job(const IspJobContext &ctx, bool timed,
 
     std::vector<uint8_t> in_row(static_cast<size_t>(w) * bpp_in);
     std::vector<uint8_t> out_row(ctx.dest_stride);
-    DmaChannel dma(mem, 4096, &tp);
+    DmaChannel dma(mem, dma_chunk_);
     IspStageConfig stage_cfg{ctx.src_format, ctx.dest_format};
 
     if (timed && !wait_gen(ns_delay(tp.setup_ns), ctx.generation)) {
@@ -170,6 +181,11 @@ IspModule::RunOutcome IspModule::run_job(const IspJobContext &ctx, bool timed,
     }
 
     for (uint32_t y = 0; y < h; y++) {
+        /* Timed profile: model the DMA read stage before consuming the row. */
+        if (timed &&
+            !wait_gen(dma_delay(in_row.size(), tp), ctx.generation)) {
+            return RunOutcome::Cancelled;
+        }
         const uint32_t src_addr = ctx.src_addr + y * ctx.src_stride;
         trace(TraceEvent::DmaReadStart, ctx.generation, 0, src_addr,
               static_cast<uint32_t>(in_row.size()));
@@ -181,10 +197,6 @@ IspModule::RunOutcome IspModule::run_job(const IspJobContext &ctx, bool timed,
         }
         trace(TraceEvent::DmaReadDone, ctx.generation, 0, src_addr,
               static_cast<uint32_t>(in_row.size()));
-        if (timed &&
-            !wait_gen(dma_delay(in_row.size(), tp), ctx.generation)) {
-            return RunOutcome::Cancelled;
-        }
 
         std::fill(out_row.begin(), out_row.end(), 0);
         IspRowView in{in_row.data(), w, ctx.src_stride, ctx.src_format};
@@ -193,8 +205,15 @@ IspModule::RunOutcome IspModule::run_job(const IspJobContext &ctx, bool timed,
         if (!sr.ok) {
             return fail(sr.error ? sr.error : 11);
         }
-        if (timed && !wait_gen(stage_delay(static_cast<double>(w), tp),
-                               ctx.generation)) {
+        /* Timed profile: model processing and DMA write latency before
+           committing the row to guest memory. */
+        if (timed &&
+            !wait_gen(stage_delay(static_cast<double>(w), tp),
+                      ctx.generation)) {
+            return RunOutcome::Cancelled;
+        }
+        if (timed &&
+            !wait_gen(dma_delay(out_row.size(), tp), ctx.generation)) {
             return RunOutcome::Cancelled;
         }
 
@@ -210,10 +229,6 @@ IspModule::RunOutcome IspModule::run_job(const IspJobContext &ctx, bool timed,
         }
         trace(TraceEvent::DmaWriteDone, ctx.generation, 0, dest_addr,
               static_cast<uint32_t>(out_row.size()));
-        if (timed &&
-            !wait_gen(dma_delay(out_row.size(), tp), ctx.generation)) {
-            return RunOutcome::Cancelled;
-        }
     }
 
     if (timed && !wait_gen(ns_delay(tp.completion_ns), ctx.generation)) {

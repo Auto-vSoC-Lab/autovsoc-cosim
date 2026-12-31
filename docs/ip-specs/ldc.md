@@ -1,8 +1,8 @@
 # LDC hardware IP specification
 
-Status: target (Phase 3 planned; baseline captured in `../register-maps/ldc.md`)
+Status: implemented (2026-12-31; baseline captured in `../register-maps/ldc.md`)
 Date: 2026-12-31
-Implementation files: current `include/ldc_module.h`; target `include/ips/ldc/*`, `src/ips/ldc/*`
+Implementation files: `include/ips/ldc/*`, `src/ips/ldc/*`; compatibility wrapper `include/legacy/ldc_module.h`
 QEMU references: `tests/qtest/autovsoc-v1-test.c` (`ldc`, `video-systemc-pipeline`)
 Normative register map: `../register-maps/ldc.md`
 Related: `../architecture/timing-and-reset.md`, `../architecture/terminology.md`

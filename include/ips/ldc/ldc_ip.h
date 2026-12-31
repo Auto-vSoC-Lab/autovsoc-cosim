@@ -80,6 +80,10 @@ public:
         max_stride_ = max_stride ? max_stride : 1024;
         max_frame_bytes_ = max_frame_bytes ? max_frame_bytes : (1u << 20);
     }
+    void set_dma_chunk(uint32_t chunk)
+    {
+        dma_chunk_ = chunk ? chunk : 4096;
+    }
     void set_timing(const LdcTimingParams *t)
     {
         timing_ = t;
@@ -110,6 +114,7 @@ private:
     uint32_t max_dim_ = kMaxDim;
     uint32_t max_stride_ = 1024;
     uint64_t max_frame_bytes_ = 1u << 20;
+    uint32_t dma_chunk_ = 4096;
     uint32_t last_error_ = 0;
     sc_core::sc_time last_job_time_;
     const LdcTimingParams *timing_;

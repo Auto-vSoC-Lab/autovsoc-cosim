@@ -1,10 +1,9 @@
 # SIP (Security IP) hardware IP specification
 
-Status: target (Phase 4 planned; baseline captured in `../register-maps/hsm.md`)
+Status: implemented (2026-12-31; baseline captured in `../register-maps/hsm.md`)
 Date: 2026-12-31
-Implementation files: current `include/hsm_module.h`, `src/hsm_module.cpp`, `include/key_vault.h`, `src/key_vault.cpp`,
-engine headers (`sha_engine.h`, `aes_engine.h`, `ecdsa_engine.h`, `crypto_engine.h`); target `include/ips/sip/*`,
-`src/ips/sip/*`
+Implementation files: `include/ips/sip/*`, `include/ips/sip/engines/*`, `src/ips/sip/*`,
+`src/ips/sip/engines/*`; compatibility wrappers `include/legacy/{hsm_module,key_vault}.h`
 QEMU references: `tests/qtest/autovsoc-v1-test.c` (`secure-systemc-*`, `hsm`, `alert-fanout`,
 `reset-domains-secure`)
 Normative register map: `../register-maps/hsm.md` (external HSM ABI; device ID 1, `0x2400_0000`, IRQ wires 0/1/2)

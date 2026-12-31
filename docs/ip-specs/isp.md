@@ -1,8 +1,8 @@
 # ISP hardware IP specification
 
-Status: target (Phase 2 planned; baseline captured in `../register-maps/isp.md`)
+Status: implemented (2026-12-31; baseline captured in `../register-maps/isp.md`)
 Date: 2026-12-31
-Implementation files: current `include/isp_module.h`; target `include/ips/isp/*`, `src/ips/isp/*`
+Implementation files: `include/ips/isp/*`, `src/ips/isp/*`; compatibility wrapper `include/legacy/isp_module.h`
 QEMU references: `tests/qtest/autovsoc-v1-test.c` (`isp`, `video-systemc`, `video-systemc-pipeline`)
 Normative register map: `../register-maps/isp.md`
 Related: `../architecture/timing-and-reset.md`, `../architecture/terminology.md`

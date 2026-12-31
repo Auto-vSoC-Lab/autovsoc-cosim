@@ -479,6 +479,74 @@ static void test_reset_during_job(LdcModule &timed, SimpleMemory &mem,
     CHECK(std::memcmp(before, after, sizeof(before)) == 0);
 }
 
+static void test_timed_commit_and_reset(LdcModule &timed, SimpleMemory &mem,
+                                        const TimingParams &tp2)
+{
+    uint8_t src[48];
+    for (size_t i = 0; i < sizeof(src); i++) {
+        src[i] = static_cast<uint8_t>(i + 1);
+    }
+    CHECK(mem.write(0x80001000u, src, sizeof(src)));
+    uint8_t sentinel[48];
+    std::memset(sentinel, 0xa5, sizeof(sentinel));
+
+    /* Case A: reset during processing wait -> no destination commit. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    CHECK(mem.write(0x80002000u, sentinel, sizeof(sentinel)));
+    config_ldc(timed, 0x80001000u, 0x80002000u, 4, 4, 4, 4, 12, 12, 0, 0);
+    timed.write_reg(0x30, 1);
+    sc_core::sc_start(20, sc_core::SC_NS);
+    uint8_t during[48];
+    CHECK(mem.read(0x80002000u, during, sizeof(during)));
+    CHECK(std::memcmp(during, sentinel, sizeof(sentinel)) == 0);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x34), 0u);
+    CHECK_EQ(timed.read_reg(0x3c), 0u);
+    CHECK(!timed.irq());
+    uint8_t after[48];
+    CHECK(mem.read(0x80002000u, after, sizeof(after)));
+    CHECK(std::memcmp(after, sentinel, sizeof(sentinel)) == 0);
+
+    /* Case B: reset during DMA-write latency -> no destination commit. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    CHECK(mem.write(0x80002000u, sentinel, sizeof(sentinel)));
+    config_ldc(timed, 0x80001000u, 0x80002000u, 4, 4, 4, 4, 12, 12, 0, 0);
+    timed.write_reg(0x30, 1);
+    sc_core::sc_start(30, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x34), 0u);
+    CHECK_EQ(timed.read_reg(0x3c), 0u);
+    CHECK(!timed.irq());
+    CHECK(mem.read(0x80002000u, after, sizeof(after)));
+    CHECK(std::memcmp(after, sentinel, sizeof(sentinel)) == 0);
+
+    /* Case C: reset during completion wait after DMA commit -> output
+       remains in guest memory (no rollback) but no DONE/IRQ is published. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    CHECK(mem.write(0x80002000u, sentinel, sizeof(sentinel)));
+    config_ldc(timed, 0x80001000u, 0x80002000u, 4, 4, 4, 4, 12, 12, 0, 0);
+    timed.write_reg(0x30, 1);
+    sc_core::sc_start(40, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x34), 0u);
+    CHECK_EQ(timed.read_reg(0x3c), 0u);
+    CHECK(!timed.irq());
+    CHECK(mem.read(0x80002000u, after, sizeof(after)));
+    CHECK(std::memcmp(after, src, sizeof(src)) == 0);
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -494,6 +562,13 @@ int sc_main(int argc, char **argv)
     tp.dma_bytes_per_sec = 0.0;
     tp.process_work_units_per_sec = 0.0;
     tp.completion_ns = 50.0;
+
+    TimingParams tp2;
+    tp2.setup_ns = 0.0;
+    tp2.dma_fixed_ns = 10.0;
+    tp2.dma_bytes_per_sec = 0.0;
+    tp2.process_work_units_per_sec = 1e9;
+    tp2.completion_ns = 10.0;
 
     LdcModule ldc("ldc", &mem);
     LdcModule fail_ldc("fail_ldc", &fail_mem);
@@ -519,6 +594,7 @@ int sc_main(int argc, char **argv)
     test_irq_semantics(ldc, mem);
     test_timed_profile(timed, timed_mem, tp);
     test_reset_during_job(timed, timed_mem, tp);
+    test_timed_commit_and_reset(timed, timed_mem, tp2);
 
     /* missing memory */
     config_ldc(no_mem, 0x80001000u, 0x80002000u, 2, 2, 2, 2, 6, 6, 0, 0);

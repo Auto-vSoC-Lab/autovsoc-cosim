@@ -13,6 +13,7 @@
 #include "infrastructure/reset_controller.h"
 #include "infrastructure/soc_address_map.h"
 #include "infrastructure/soc_config.h"
+#include "memory/memory_service.h"
 
 namespace autovsoc {
 
@@ -32,6 +33,7 @@ public:
     ProcessorDomainRegistry processors;
     ControlClient control;
     ResetController reset;
+    MemoryService memory_service;
 
     bool initialize(const std::string &config_path, const std::string &map_path,
                     const std::string &ip_manifest_path,

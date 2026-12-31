@@ -26,6 +26,8 @@ const char *trace_event_name(TraceEvent event)
     case TraceEvent::IrqDeassert: return "IRQ_DEASSERT";
     case TraceEvent::ResetAssert: return "RESET_ASSERT";
     case TraceEvent::ResetComplete: return "RESET_COMPLETE";
+    case TraceEvent::MemRead: return "MEM_READ";
+    case TraceEvent::MemWrite: return "MEM_WRITE";
     }
     return "UNKNOWN";
 }

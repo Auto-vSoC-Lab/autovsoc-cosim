@@ -52,6 +52,17 @@ bool AutoVSocTop::initialize(const std::string &config_path,
         }
         return false;
     }
+    memory_service.set_address_map(&address_map);
+    memory_service.set_cache_visibility_mode(config.cache_visibility_mode,
+                                             &local_err);
+    if (!local_err.empty()) {
+        if (err) *err = local_err;
+        return false;
+    }
+    if (!memory_service.validate(&local_err)) {
+        if (err) *err = local_err;
+        return false;
+    }
     return validate(err);
 }
 

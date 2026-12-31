@@ -22,7 +22,9 @@ enum class TraceEvent {
     IrqAssert,
     IrqDeassert,
     ResetAssert,
-    ResetComplete
+    ResetComplete,
+    MemRead,
+    MemWrite
 };
 
 struct TraceRecord {

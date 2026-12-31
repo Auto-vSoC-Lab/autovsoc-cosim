@@ -154,6 +154,7 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
     uint64_t read_bytes = 0;
     uint64_t write_bytes = 0;
     double work_units = 0;
+    bool processing_executed = false;
 
     auto cancelled = [&]() { return ExecResult{0, true}; };
 
@@ -287,16 +288,22 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         switch (cmd) {
         case AUTOVSOC_SEC_HSM_CMD_LOAD_KEY:
             key_data.resize(len);
-            if (!dma_read(ctx.src_addr, key_data.data(), len)) {
+            if (dma_read(ctx.src_addr, key_data.data(), len)) {
+                processing_executed = true;
+            } else {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
             }
             break;
         case AUTOVSOC_SEC_HSM_CMD_SHA256: {
             SecureBuffer src(len);
             out_data.resize(32);
-            if (!dma_read(ctx.src_addr, src.data(), len) ||
-                !sha_.compute(src.data(), len, out_data.data())) {
+            if (!dma_read(ctx.src_addr, src.data(), len)) {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
+            } else {
+                processing_executed = true;
+                if (!sha_.compute(src.data(), len, out_data.data())) {
+                    rc = AUTOVSOC_SEC_RES_CRYPTO;
+                }
             }
             break;
         }
@@ -306,10 +313,14 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             kv_.get(slot, key.data(), &klen);
             SecureBuffer src(len);
             out_data.resize(32);
-            if (!dma_read(ctx.src_addr, src.data(), len) ||
-                !hmac_.hmac(key.data(), klen, src.data(), len,
-                            out_data.data())) {
+            if (!dma_read(ctx.src_addr, src.data(), len)) {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
+            } else {
+                processing_executed = true;
+                if (!hmac_.hmac(key.data(), klen, src.data(), len,
+                                out_data.data())) {
+                    rc = AUTOVSOC_SEC_RES_CRYPTO;
+                }
             }
             break;
         }
@@ -323,10 +334,14 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             out_data.resize(len);
             const uint32_t iv_addr = ctx.src_addr + len;
             if (!dma_read(ctx.src_addr, src.data(), len) ||
-                !dma_read(iv_addr, iv.data(), iv.size()) ||
-                !aes_.ctr(key.data(), klen, iv.data(), src.data(),
-                          out_data.data(), len)) {
+                !dma_read(iv_addr, iv.data(), iv.size())) {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
+            } else {
+                processing_executed = true;
+                if (!aes_.ctr(key.data(), klen, iv.data(), src.data(),
+                              out_data.data(), len)) {
+                    rc = AUTOVSOC_SEC_RES_CRYPTO;
+                }
             }
             break;
         }
@@ -336,10 +351,14 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             kv_.get(slot, key.data(), nullptr);
             SecureBuffer src(len ? len : 1);
             out_data.resize(16);
-            if (!dma_read(ctx.src_addr, src.data(), len) ||
-                !aes_.cmac(key.data(), klen, src.data(), len,
-                           out_data.data())) {
+            if (!dma_read(ctx.src_addr, src.data(), len)) {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
+            } else {
+                processing_executed = true;
+                if (!aes_.cmac(key.data(), klen, src.data(), len,
+                               out_data.data())) {
+                    rc = AUTOVSOC_SEC_RES_CRYPTO;
+                }
             }
             break;
         }
@@ -350,6 +369,7 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
             if (!dma_read(ctx.src_addr, buf.data(), buf.size())) {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
             } else {
+                processing_executed = true;
                 rc = ecdsa_.verify(pub.data(), buf.data(), buf.data() + 32)
                          ? AUTOVSOC_SEC_RES_OK
                          : AUTOVSOC_SEC_RES_VERIFY;
@@ -361,15 +381,33 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         }
     }
 
+    // Phase 4: modeled processing latency whenever processing actually ran
+    // (including ECDSA VERIFY failures, which are valid executed checks).
+    if (timed && processing_executed) {
+        const sc_core::sc_time d = stage_delay(work_units, tp);
+        if (d != sc_core::SC_ZERO_TIME) {
+            wait(d);
+        }
+        if (!sched_.current(ctx.generation)) {
+            return cancelled();
+        }
+    }
+
+    // Phase 5: modeled DMA-write latency before output/vault commit only for
+    // commands that actually have an output transaction / Key Vault write.
     if (rc == AUTOVSOC_SEC_RES_OK) {
-        // Phase 4: modeled processing latency and DMA-write latency before
-        // output/vault commit. A reset during any wait cancels before commit.
         if (timed) {
-            const sc_core::sc_time stages[] = {
-                stage_delay(work_units, tp),
-                dma_delay(write_bytes, tp),
-            };
-            for (const sc_core::sc_time &d : stages) {
+            const sc_core::sc_time d = dma_delay(write_bytes, tp);
+            if (d != sc_core::SC_ZERO_TIME) {
+                wait(d);
+            }
+            if (!sched_.current(ctx.generation)) {
+                return cancelled();
+            }
+        }
+        if (cmd == AUTOVSOC_SEC_HSM_CMD_LOAD_KEY) {
+            if (timed) {
+                const sc_core::sc_time d = ns_delay(tp.key_vault_write_ns);
                 if (d != sc_core::SC_ZERO_TIME) {
                     wait(d);
                 }
@@ -377,10 +415,6 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
                     return cancelled();
                 }
             }
-        }
-
-        // Phase 5: commit output / Key Vault update.
-        if (cmd == AUTOVSOC_SEC_HSM_CMD_LOAD_KEY) {
             if (!kv_.load(slot, key_data.data(), len)) {
                 rc = AUTOVSOC_SEC_RES_CRYPTO;
             }

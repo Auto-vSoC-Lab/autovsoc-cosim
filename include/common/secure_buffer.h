@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include <openssl/crypto.h>
@@ -14,6 +15,11 @@ namespace autovsoc {
 // side-channel resistance.
 class SecureBuffer {
 public:
+    // Optional observer invoked after cleansing while elements are still
+    // alive (before clear), useful for portable zeroization tests.
+    using CleanseObserver = void (*)(void *ctx, const uint8_t *data,
+                                     size_t size);
+
     SecureBuffer() = default;
 
     explicit SecureBuffer(size_t n)
@@ -30,9 +36,10 @@ public:
     SecureBuffer &operator=(const SecureBuffer &) = delete;
 
     SecureBuffer(SecureBuffer &&other) noexcept
-        : buf_(std::move(other.buf_))
+        : buf_(std::move(other.buf_)), observer_(other.observer_),
+          observer_ctx_(other.observer_ctx_)
     {
-        other.buf_.clear();
+        other.cleanse();
     }
 
     SecureBuffer &operator=(SecureBuffer &&other) noexcept
@@ -40,9 +47,17 @@ public:
         if (this != &other) {
             cleanse();
             buf_ = std::move(other.buf_);
-            other.buf_.clear();
+            observer_ = other.observer_;
+            observer_ctx_ = other.observer_ctx_;
+            other.cleanse();
         }
         return *this;
+    }
+
+    void set_cleanse_observer(CleanseObserver obs, void *ctx = nullptr)
+    {
+        observer_ = obs;
+        observer_ctx_ = ctx;
     }
 
     void resize(size_t n)
@@ -90,12 +105,19 @@ private:
     void cleanse()
     {
         if (!buf_.empty()) {
-            OPENSSL_cleanse(buf_.data(), buf_.capacity());
+            // Only the constructed element range [0, size()) is accessed;
+            // spare vector capacity is not part of the object lifetime.
+            OPENSSL_cleanse(buf_.data(), buf_.size());
+            if (observer_) {
+                observer_(observer_ctx_, buf_.data(), buf_.size());
+            }
             buf_.clear();
         }
     }
 
     std::vector<uint8_t> buf_;
+    CleanseObserver observer_ = nullptr;
+    void *observer_ctx_ = nullptr;
 };
 
 } // namespace autovsoc

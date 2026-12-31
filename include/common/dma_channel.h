@@ -13,7 +13,6 @@ namespace autovsoc {
 enum class DmaError {
     Ok,
     NullBuffer,
-    ZeroLength,
     RangeError,
     BusError,
     ConfigError

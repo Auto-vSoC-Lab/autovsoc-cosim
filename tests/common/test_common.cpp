@@ -410,34 +410,74 @@ static void test_env_config()
     unset_env_all();
 }
 
+struct CleanseObserverState {
+    int calls = 0;
+    size_t bytes = 0;
+    bool all_zero = true;
+};
+
+static void observe_cleanse(void *ctx, const uint8_t *data, size_t size)
+{
+    CleanseObserverState *state = static_cast<CleanseObserverState *>(ctx);
+    state->calls++;
+    state->bytes = size;
+    for (size_t i = 0; i < size; i++) {
+        if (data[i] != 0) {
+            state->all_zero = false;
+        }
+    }
+}
+
 static void test_secure_buffer()
 {
+    /* Observer runs while elements are still alive, after OPENSSL_cleanse and
+       before clear(), so the test never dereferences an invalidated pointer. */
+    CleanseObserverState obs;
     SecureBuffer sb(16);
+    sb.set_cleanse_observer(&observe_cleanse, &obs);
     for (size_t i = 0; i < sb.size(); i++) {
         sb[i] = 0x5a;
     }
-    uint8_t *mem = sb.data();
     CHECK_EQ(sb[0], 0x5a);
     sb.clear();
     CHECK(sb.empty());
     CHECK(sb.data() == nullptr);
-    for (int i = 0; i < 16; i++) {
-        CHECK_EQ(mem[i], 0);
-    }
+    CHECK_EQ(obs.calls, 1);
+    CHECK_EQ(obs.bytes, 16u);
+    CHECK(obs.all_zero);
 
+    CleanseObserverState obs2;
     SecureBuffer sb2(8);
+    sb2.set_cleanse_observer(&observe_cleanse, &obs2);
     for (size_t i = 0; i < sb2.size(); i++) {
         sb2[i] = 0xa5;
     }
     sb2.resize(4);
+    CHECK_EQ(obs2.calls, 1);
+    CHECK_EQ(obs2.bytes, 8u);
+    CHECK(obs2.all_zero);
     CHECK_EQ(sb2.size(), 4u);
     CHECK_EQ(sb2[0], 0u);
 
+    CleanseObserverState obs3;
     SecureBuffer src(8);
     src[0] = 0x3c;
+    src.set_cleanse_observer(&observe_cleanse, &obs3);
     SecureBuffer moved(std::move(src));
     CHECK(src.empty());
     CHECK_EQ(moved[0], 0x3c);
+    CHECK_EQ(obs3.calls, 0);
+    moved.clear();
+    CHECK_EQ(obs3.calls, 1);
+    CHECK_EQ(obs3.bytes, 8u);
+    CHECK(obs3.all_zero);
+
+    /* Zero-byte DMA has no fixed overhead. */
+    TimingParams tp;
+    tp.dma_fixed_ns = 10.0;
+    tp.dma_bytes_per_sec = 1e9;
+    CHECK(dma_delay(0, tp) == sc_core::SC_ZERO_TIME);
+    CHECK(dma_delay(1, tp) == sc_core::sc_time(11, sc_core::SC_NS));
 }
 
 int sc_main(int argc, char **argv)

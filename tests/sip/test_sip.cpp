@@ -582,7 +582,7 @@ static void test_timed_commit_and_reset(HsmModule &timed, SimpleMemory &mem,
     timed.reset();
     timed.set_profile(SimProfile::Timed);
     timed.set_timing(&tp2);
-    timed.write_reg(0x2c, 1);
+    timed.write_reg(0x30, 1);
     CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
     timed.write_reg(0x14, scratch);
     timed.write_reg(0x18, scratch + 0x100);
@@ -609,7 +609,7 @@ static void test_timed_commit_and_reset(HsmModule &timed, SimpleMemory &mem,
     timed.reset();
     timed.set_profile(SimProfile::Timed);
     timed.set_timing(&tp2);
-    timed.write_reg(0x2c, 1);
+    timed.write_reg(0x30, 1);
     CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
     timed.write_reg(0x14, scratch);
     timed.write_reg(0x18, scratch + 0x100);
@@ -630,7 +630,7 @@ static void test_timed_commit_and_reset(HsmModule &timed, SimpleMemory &mem,
     timed.reset();
     timed.set_profile(SimProfile::Timed);
     timed.set_timing(&tp2);
-    timed.write_reg(0x2c, 1);
+    timed.write_reg(0x30, 1);
     CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
     timed.write_reg(0x14, scratch);
     timed.write_reg(0x18, scratch + 0x100);
@@ -651,7 +651,7 @@ static void test_timed_commit_and_reset(HsmModule &timed, SimpleMemory &mem,
     timed.reset();
     timed.set_profile(SimProfile::Timed);
     timed.set_timing(&tp2);
-    timed.write_reg(0x2c, 1);
+    timed.write_reg(0x30, 1);
     CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
     timed.write_reg(0x14, scratch);
     timed.write_reg(0x18, scratch + 0x100);
@@ -714,7 +714,7 @@ static void test_dma_read_mutation_timing(HsmModule &timed, SimpleMemory &mem,
     timed.reset();
     timed.set_profile(SimProfile::Timed);
     timed.set_timing(&tp2);
-    timed.write_reg(0x2c, 1);
+    timed.write_reg(0x30, 1);
     timed.write_reg(0x14, scratch);
     timed.write_reg(0x18, dst_addr);
     timed.write_reg(0x1c, 3);
@@ -763,6 +763,129 @@ static void test_dma_read_mutation_timing(HsmModule &timed, SimpleMemory &mem,
     CHECK(std::memcmp(got, expected_mac, 32) == 0);
 }
 
+static void test_timed_command_latencies(HsmModule &timed, SimpleMemory &mem,
+                                         const TimingParams &tp3)
+{
+    const uint32_t scratch = 0x80020000u;
+    const uint32_t buf96_addr = scratch + 0x400;
+    const uint32_t out_addr = scratch + 0x500;
+    const uint8_t msg[3] = {'a', 'b', 'c'};
+    uint8_t key16[16];
+    for (int i = 0; i < 16; i++) {
+        key16[i] = static_cast<uint8_t>(0x60 + i);
+    }
+    CHECK(mem.write(scratch + 0x300, key16, sizeof(key16)));
+
+    /* Prepare keys while functional so the vault is populated before timed
+       command latency checks. */
+    timed.reset();
+    timed.set_profile(SimProfile::Functional);
+    uint8_t pub[64], sig[64], buf96[96];
+    make_ecdsa_vector(pub, sha_abc, sig);
+    CHECK(mem.write(scratch, pub, sizeof(pub)));
+    CHECK_EQ(hsm_cmd(timed, scratch, 0, 64, 4,
+                     AUTOVSOC_SEC_HSM_CMD_LOAD_KEY),
+             AUTOVSOC_SEC_RES_OK);
+    CHECK(mem.write(scratch, aes_key, sizeof(aes_key)));
+    CHECK_EQ(hsm_cmd(timed, scratch, 0, 16, 2,
+                     AUTOVSOC_SEC_HSM_CMD_LOAD_KEY),
+             AUTOVSOC_SEC_RES_OK);
+    timed.write_reg(0x34, 7);
+
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp3);
+    sc_core::sc_time irq_time;
+    bool irq_seen = false;
+    timed.on_irq_change = [&]() {
+        if (timed.irq() && !irq_seen) {
+            irq_seen = true;
+            irq_time = sc_core::sc_time_stamp();
+        }
+    };
+
+    /* ECDSA verify valid: setup + read(96) + processing(96) + completion;
+       no DMA-write overhead because there is no output DMA transaction. */
+    std::memcpy(buf96, sha_abc, 32);
+    std::memcpy(buf96 + 32, sig, 64);
+    CHECK(mem.write(buf96_addr, buf96, sizeof(buf96)));
+    timed.write_reg(0x30, 3);
+    irq_seen = false;
+    sc_core::sc_time t0 = sc_core::sc_time_stamp();
+    timed.write_reg(0x14, buf96_addr);
+    timed.write_reg(0x18, out_addr);
+    timed.write_reg(0x1c, 96);
+    timed.write_reg(0x20, 4);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_ECDSA_P256_VERIFY);
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Done);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_OK);
+    CHECK(irq_seen);
+    const sc_core::sc_time ecdsa_expected(116, sc_core::SC_NS);
+    CHECK((irq_time - t0) == ecdsa_expected);
+    CHECK(timed.last_job_time() == ecdsa_expected);
+
+    /* ECDSA verify invalid: VERIFY is a valid executed processing result, so
+       the same processing latency applies; only the result differs. */
+    timed.write_reg(0x34, 7);
+    buf96[0] ^= 1;
+    CHECK(mem.write(buf96_addr, buf96, sizeof(buf96)));
+    irq_seen = false;
+    t0 = sc_core::sc_time_stamp();
+    timed.write_reg(0x14, buf96_addr);
+    timed.write_reg(0x18, out_addr);
+    timed.write_reg(0x1c, 96);
+    timed.write_reg(0x20, 4);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_ECDSA_P256_VERIFY);
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Error);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_VERIFY);
+    CHECK(irq_seen);
+    CHECK((irq_time - t0) == ecdsa_expected);
+    CHECK(timed.last_job_time() == ecdsa_expected);
+
+    /* Zero-length AES-CMAC: no source DMA read => no DMA-read fixed
+       overhead; only 16-byte tag write + completion are modeled. */
+    timed.write_reg(0x34, 7);
+    uint8_t expected_cmac0[16];
+    uint8_t dummy = 0;
+    CHECK(CryptoEngine::aes_cmac(aes_key, 16, &dummy, 0, expected_cmac0));
+    irq_seen = false;
+    t0 = sc_core::sc_time_stamp();
+    timed.write_reg(0x14, 0xffffffffu);
+    timed.write_reg(0x18, out_addr);
+    timed.write_reg(0x1c, 0);
+    timed.write_reg(0x20, 2);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_AES_CMAC);
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Done);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_OK);
+    CHECK(irq_seen);
+    const sc_core::sc_time cmac0_expected(20, sc_core::SC_NS);
+    CHECK((irq_time - t0) == cmac0_expected);
+    uint8_t tag[16];
+    CHECK(mem.read(out_addr, tag, sizeof(tag)));
+    CHECK(std::memcmp(tag, expected_cmac0, sizeof(tag)) == 0);
+
+    /* LOAD_KEY: DMA read(16) + processing(1) + key_vault_write_ns + completion;
+       no DMA-write fixed overhead because no guest write transaction occurs. */
+    timed.write_reg(0x34, 7);
+    irq_seen = false;
+    t0 = sc_core::sc_time_stamp();
+    timed.write_reg(0x14, scratch + 0x300);
+    timed.write_reg(0x1c, 16);
+    timed.write_reg(0x20, 6);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_LOAD_KEY);
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Done);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_OK);
+    CHECK(irq_seen);
+    const sc_core::sc_time load_expected(26, sc_core::SC_NS);
+    CHECK((irq_time - t0) == load_expected);
+    CHECK(timed.last_job_time() == load_expected);
+    uint8_t mac_out[32];
+    CHECK(timed.hmac_boot(6, msg, sizeof(msg), mac_out));
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -786,6 +909,9 @@ int sc_main(int argc, char **argv)
     tp2.process_work_units_per_sec = 1e9;
     tp2.completion_ns = 10.0;
 
+    TimingParams tp3 = tp2;
+    tp3.key_vault_write_ns = 5.0;
+
     HsmModule hsm("hsm", &mem);
     HsmModule fail_hsm("fail_hsm", &fail_mem);
     HsmModule timed("timed_sip", &timed_mem, &tp);
@@ -805,6 +931,7 @@ int sc_main(int argc, char **argv)
     test_busy_and_reset(timed, timed_mem, tp);
     test_timed_commit_and_reset(timed, timed_mem, tp2);
     test_dma_read_mutation_timing(timed, timed_mem, tp2);
+    test_timed_command_latencies(timed, timed_mem, tp3);
 
     if (failures == 0) {
         std::printf("ALL SIP TESTS PASSED\n");

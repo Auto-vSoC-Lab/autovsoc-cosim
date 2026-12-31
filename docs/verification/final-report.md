@@ -195,6 +195,19 @@ New coverage added for this pass:
   `UINT64_MAX`, `SIZE_MAX`), `SecureBuffer` cleanse/resize/move checks, `COMMAND` `WO_R`
   register metadata check.
 
+## 8c. Second review fixes
+
+- ECDSA verify failure (`VERIFY`) now executes the same modeled processing latency as a valid verify; execution
+  state (`processing_executed`) is tracked separately from crypto result, and only successful commands commit
+  output.
+- Zero-byte DMA transfers incur no fixed overhead (`dma_delay(0) == 0`); commands without output DMA
+  (ECDSA, LOAD_KEY) incur no DMA-write latency; LOAD_KEY uses separate `TimingParams::key_vault_write_ns`.
+- `SecureBuffer` cleanses only the `[0, size())` element range, cleanses moved-from sources, includes `<utility>`,
+  and exposes a cleanse observer used by a lifetime-safe zeroization test (no dereference after clear).
+- Removed unused `DmaError::ZeroLength`; zero-length DMA is an explicit no-op `Ok` contract.
+- Added timed tests: ECDSA valid/invalid same processing latency, zero-length CMAC, and LOAD_KEY latency
+  (verifying no DMA-write fixed overhead and `key_vault_write_ns` modeling).
+
 ## 9. Known limitations / TBDs
 
 See `../architecture/limitations.md` (no cycle accuracy, legacy Remote-Port boundary,

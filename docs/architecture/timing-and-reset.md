@@ -39,6 +39,13 @@ test for this rule.
   latency is waited before publishing DONE/result/IRQ. Output is therefore not visible while the DMA-write phase
   is still pending. A reset during a modeled wait cancels the job before pending output is committed; rows/chunks
   already committed by earlier completed rows/chunks remain (no rollback implied).
+- **Processing result vs execution:** processing latency is applied whenever processing actually executed,
+  including ECDSA `VERIFY` failures (`VERIFY` is a completed cryptographic check, not skipped work). Valid and
+  invalid ECDSA verifies have the same modeled timing and differ only in result/status.
+- **Zero-byte DMA:** a transfer with zero bytes is not a DMA transaction; `dma_delay(0)` is zero (no fixed
+  overhead or transfer term). Commands with no output DMA (ECDSA verify, LOAD_KEY) incur no DMA-write latency.
+  LOAD_KEY's internal Key Vault write uses the separate `TimingParams::key_vault_write_ns` parameter (default 0,
+  simulation estimate/TBD), not `dma_fixed_ns`.
 - BUSY is observable externally/internally per IP definition (update status bit as defined; internal `IpJobState`).
 - Completion publishes output/result/status first, then IRQ status, then invokes `on_irq_change`.
 - A command while BUSY is rejected/ignored without mutating active job context/registers (trace `JobRejectedBusy`).

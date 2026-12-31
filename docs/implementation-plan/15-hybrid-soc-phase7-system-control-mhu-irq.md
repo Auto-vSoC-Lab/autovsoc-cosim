@@ -1,7 +1,8 @@
 # Hybrid SoC Phase 7 — System Control, Clock/Reset/Power, MHU and IRQ
 
-Status: planned (gated; not authorized until Phase 1 accepted and Phase 2/3 interfaces stable)
-Depends on: Phase 1 registries, Phase 2 MemoryService/address map, Phase 3/4 fabric/SMMU for admission hooks
+Status: planned (gated; not authorized until Phase 5.5 passes and Phase 1 accepted/Phase 2/3 interfaces stable)
+Depends on: Phase 1 registries, Phase 2 MemoryService/address map, Phase 3/4 fabric/SMMU for admission hooks,
+Phase 5.5 bootable slice gate
 Spec: spec §8.8, §8.12, §9, §16 Phase 7
 
 ## Goal

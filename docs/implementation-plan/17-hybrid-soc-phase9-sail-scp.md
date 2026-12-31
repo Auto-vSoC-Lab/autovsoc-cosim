@@ -1,7 +1,8 @@
 # Hybrid SoC Phase 9 — SAIL and SCP
 
-Status: planned (gated; not authorized until Phase 7 clock/power/reset/MHU and Phase 3 fabric accepted)
-Depends on: Phase 7, Phase 3, Phase 1 registries/config, Phase 0 CPU matrix (R52/M85)
+Status: planned (gated; not authorized until Phase 5.5 and Phase 7 clock/power/reset/MHU and Phase 3 fabric accepted)
+Depends on: Phase 7 infrastructure, Phase 3 fabric, Phase 1 registries/config, Phase 5.5 bootable slice gate,
+Phase 0 CPU matrix (R52/M85); not Phase 10
 Spec: spec §8.11, §8.12, §3.2, §3.4, §16 Phase 9
 
 ## Goal

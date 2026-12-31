@@ -23,3 +23,19 @@ Columns: spec reference → requirement/feature → source component → tests �
 | §15 | Trace events, disabled by default, no key/payload leakage | `common/trace.h`, `src/common/trace.cpp` | `test_common` trace flags; `test_sip` captured-stderr no-key-bytes check | `docs/architecture/overview.md` | verified |
 | §16 | Build system, deps, executable name/launch, no new warnings | `Makefile` | WSL build `build/autovsoc-cosim`; `make test`; QEMU `AUTOVSOC_SC_BIN` launch | `README.md`, `docs/verification/final-report.md` | verified |
 | §18 | Acceptance criteria (§18.1–§18.5) and final report | all | full build + all tests + QEMU qtest suite + acceptance checklist | `docs/verification/final-report.md` | verified |
+
+## Planned Hybrid SoC traceability (plan review 2026-12-31)
+
+Plan-level acceptance/traceability is maintained in
+`docs/implementation-plan/20-hybrid-soc-integration-contracts.md` §8. These rows are **planned**, not executed
+evidence; implementation phases replace them with executed test names/results.
+
+| Plan item | Requirement | Planned test / evidence | Authoritative plan |
+|---|---|---|---|
+| QWP boundary | Phase 0/1 make zero QEMU source edits; separate QWP-1..4 repos/code/qtests gate guest-visible features | Phase 0/1 tests assert manifest/contracts and explicit `UNSUPPORTED`; QWP qtest results + exact QEMU commit in run manifest | `20` §1.7, `08`, `09` |
+| Canonical DMA pipeline | Single 9-stage order: master validate → firewall → IOVA 4 KiB split → SMMU translate → PA decode → PA region/target split → burst split → queue/WRR → target | `test_fabric`/`test_smmu` stage-order observers and fault/partial/region tests | `20` §4.2–4.3, `11`, `12` |
+| Phase 5.5 guest execution | Real AArch64 guest firmware under QEMU TCG performs MMIO/DMA/IRQ/verify; host only boots/collects | Guest firmware result + host harness audit; non-identity SMMU translation and fault/no-side-effect tests | `21`, `19` |
+| DMA payload ownership | `DmaRequest`/`DmaBurst` use refcounted `DmaPayloadHandle`; no raw pointer in queued objects | payload enqueue/release/split/cancel lifetime tests | `11` |
+| Timing units | `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)`; explicit units | timing unit test and no-double-count test | `11` |
+| Address-map manifest | One JSON + `tools/socmap_gen.py` generates SystemC + QEMU headers; version/hash/QEMU compat + CI drift | `test_manifest_drift` / `make check-manifests` | `20` §6, `09` |
+| MMU-L1 ABI | Concrete 64-bit descriptor bit fields, 40-bit 3-level walk, permissions/reserved bits, context/invalidation/walker policy; not ARM SMMUv3 | `test_smmu` descriptor/index/permission/reserved/walker-window/fault tests | `12` |

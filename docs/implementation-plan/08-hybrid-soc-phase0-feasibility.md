@@ -59,7 +59,7 @@ CPU/memory limitations honestly.
    - Add `docs/architecture/cpu-backend-matrix.md` — CPU models, IDs/features, probe evidence, limitations,
      capability-manifest fields, QEMU revision/build provenance.
    - Add `docs/architecture/qemu-systemc-boundary.md` — ownership, all memory/bridge paths, `qemu_direct` decision,
-     CPU bypass statement, existing-proxy ABI.
+     CPU bypass statement, existing-proxy ABI, and the Phase 0/Phase 1 vs QWP-1..4 boundary (contract §1.7).
    - Add `docs/architecture/ownership-matrix.md` — full current-vs-target ownership table (spec Appendix A mapping).
    - Add `docs/verification/phase0-feasibility-report.md` — commands, exit codes, test counts, exact QEMU binary
      version/commit, release-manifest fields (Appendix C template).
@@ -73,31 +73,40 @@ CPU/memory limitations honestly.
 
 ## Review corrections (plan review 2026-12-31) — required before sign-off
 
-1. **QEMU ↔ SystemC integration contract feasibility** (`20-hybrid-soc-integration-contracts.md` §1):
-   prototype/validate manifest-driven generic proxy/device registration, device-ID allocation (reserved
-   1–6/20/90/500; new group IDs 100–199 etc.), MMIO aperture manifest, IRQ aggregator/new wires device, and
-   SystemC→QEMU CPU reset/release/power-control endpoint. Record whether each requires a coordinated QEMU-fork
-   patch and qtest; new SystemC IPs are not guest-accessible until proven/tested.
+1. **QEMU ↔ SystemC integration contract feasibility — documentation only in Phase 0**
+   (`20-hybrid-soc-integration-contracts.md` §1, §1.7): read-only analysis and written contract for
+   manifest-driven generic proxy/device registration, device-ID allocation (reserved 1–6/20/90/500; new group
+   IDs 100–199 etc.), MMIO aperture manifest, IRQ aggregator/new wires device, and SystemC→QEMU CPU
+   reset/release/power-control endpoint. Phase 0 records the separate **QEMU Integration Work Package (QWP)**
+   boundary, repository, dependencies, expected QEMU code changes and required qtests (QWP-1..4 in contract
+   §1.7); it does **not** edit QEMU source or implement endpoints. New SystemC IPs remain not guest-accessible
+   until the relevant QWP patch + qtest passes.
 2. **Simulation time synchronization prototype** (contract §5): measure QEMU `QEMU_CLOCK_VIRTUAL` vs SystemC
-   `sc_time` across blocking MMIO, DMA, IRQ and timed jobs; verify `RP_CMD_SYNC`/loosely-timed synchronizer
+   `sc_time` using the existing bridge/`RP_CMD_SYNC` and cosim-side logging/harness only (no QEMU source
+   edits); across blocking MMIO, DMA, IRQ and timed jobs, verify `RP_CMD_SYNC`/loosely-timed synchronizer
    behavior (`hw/misc/autovsoc-rport.c`, `remote-port-tlm.cc`), drift/deadlock, timer/watchdog/IRQ ordering and
    monotonic timestamps. Deliverable `docs/architecture/qemu-systemc-time-sync.md`; do not claim synchronized
-   CPU/SystemC global time before evidence.
+   CPU/SystemC global time before evidence. If QEMU-side instrumentation would be required, it is tracked as a
+   separate QWP, not a Phase 0 source edit.
 3. **Versioned address-map manifest + QEMU consistency check** (contract §6): `configs/soc_address_map.json`
-   (or generated header) with base/size/owner/access/policy and QEMU constant reference; automated drift test
-   against `include/hw/arm/autovsoc/autovsoc-v1.h` and legacy `DeviceMap`; reconcile DRAM capacity (QEMU
-   default 1 GiB vs spec 512 MiB) via explicit QEMU `-m`/manifest agreement.
+   is the single manifest; `tools/socmap_gen.py` generates both the SystemC header and QEMU fork header
+   `autovsoc-v1-map.h` (QEMU header committed by QWP-1); CI drift test regenerates/diffs both and checks QEMU
+   `autovsoc-v1.h` baseline constants and legacy `DeviceMap`; reconcile DRAM capacity (QEMU default 1 GiB vs
+   spec 512 MiB) via explicit `-m`/manifest agreement. Phase 0 freezes the manifest schema/version and
+   baseline bytes; generated-header implementation is Phase 1 (SystemC side) + QWP-1 (QEMU side).
 4. **Memory ownership/accessibility matrix** (contract §3): document storage owner, CPU path, SystemC DMA path,
    backend, security/reset policy and mapping owner for DRAM, Boot ROM, APP/Safety/SCP/SEC SRAMs, new SystemC
    SRAMs, TCM, hardware-local/DMA-only/test-only memory; avoid duplicate boot image/DRAM backing.
-5. **DMA/SMMU routing and double-translation gate** (contract §4): record legacy vs migrated/new paths, one
-   authoritative fabric/SMMU per path, QEMU master-ID mapping decision (master 0 pre-translated option vs new
-   route — validate with QEMU), page-table walker bypass path; record open decision D3 and require proof before
-   Phase 3/4 migration.
+5. **DMA/SMMU routing and double-translation gate** (contract §4, §1.7): record legacy vs migrated/new paths,
+   one authoritative fabric/SMMU per path, canonical 9-stage DMA pipeline and page-table walker direct path;
+   record decision **D3** and its required **QWP-4** (validate `master_id=0` direct route by source proof/qtest
+   or implement new manifest route with qtest). Phase 0 only records feasibility/decision and QWP requirement;
+   Phase 3 migration requires QWP-4 pass before committing to QEMU RAM.
 6. **Deliverables additions:** updated ownership/memory/DMA diagrams in `docs/architecture/` and updated
-   Phase 1/2/3/4 references (`20-hybrid-soc-integration-contracts.md`).
+   Phase 1/2/3/4 references (`20-hybrid-soc-integration-contracts.md` §1.7, §4.3, §6, §7, §8).
 7. **Phase 5.5 gate:** plan and schedule the bootable vertical slice immediately after Phase 5
-   (`21-hybrid-soc-phase5.5-bootable-slice.md`); no Phase 6+ implementation starts before it passes.
+   (`21-hybrid-soc-phase5.5-bootable-slice.md`); guest firmware (not host qtest MMIO) must perform the driver
+   sequence; no Phase 6+ implementation starts before it passes.
 
 ## Acceptance gate
 
@@ -108,7 +117,11 @@ CPU/memory limitations honestly.
   cycle accuracy, no coherency claim).
 - Boundary doc explicitly states CPU RAM traffic bypasses SystemC in `qemu_direct`; no architectural-fabric claim.
 - Ownership matrix and address-map conflict table recorded; legacy ABI/DeviceMap unchanged.
-- No code edits in Phase 0; docs committed separately from Phase 1 code.
+- No cosim source edits in Phase 0; docs committed separately from Phase 1 code. **Zero QEMU source edits** in
+  Phase 0/1: contract §1.7 QWP (separate QEMU repository, code changes, qtests, gates) is documented and
+  deferred to its own work package; guest-visible features remain gated on the corresponding QWP pass.
+- Time-sync prototype uses existing QEMU/bridge and cosim harness only; address-map manifest method and
+  versioned schema/baseline are frozen (`configs/soc_address_map.json` → `tools/socmap_gen.py` headers).
 
 ## Risks / TBDs to carry forward
 

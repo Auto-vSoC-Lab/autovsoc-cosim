@@ -15,11 +15,21 @@ Functional profile unchanged and avoiding duplicate timing.
 - `DmaAttributes { uint16_t logical_master_id; uint32_t stream_id; uint32_t substream_id; SecurityState
   security; PrivilegeLevel privilege; uint8_t qos; AccessType access_type; MemoryAttribute memory_attr;
   uint32_t generation; }`
-- `DmaRequest { uint64_t address; DmaCommand command; uint8_t *data; size_t length; DmaAttributes attributes;
-  uint64_t request_id; uint64_t parent_request_id; ... }`
+- `DmaPayload` / `using DmaPayloadHandle = std::shared_ptr<DmaPayload>`: immutable owned byte buffer
+  (`length`, data view) with refcounted lifetime; no raw `uint8_t *data` in `DmaRequest`, queued entries or
+  split-burst objects.
+- `DmaRequest { uint64_t address; DmaCommand command; DmaPayloadHandle payload; size_t payload_offset;
+  size_t length; DmaAttributes attributes; uint64_t request_id; uint64_t parent_request_id; ... }`
+- `DmaBurst { DmaPayloadHandle payload; size_t payload_offset; size_t length; uint64_t request_id;
+  uint64_t burst_id; ... }` (shares the parent handle; offset/length identify the slice).
 - `DmaResult { DmaError error; uint64_t bytes_completed; uint32_t bursts_completed; sc_time queue_wait;
   sc_time service_time; tlm_response_status response; }`
-- Buffer lifetime policy must be explicit (borrowed-until-completion vs managed token); no dangling pointer.
+- Lifetime contract: the caller may drop its `DmaPayloadHandle` after enqueue because ingress/queue/burst/
+  in-flight state each holds a handle; payload stays alive until every child burst completes, faults or is
+  cancelled. A synchronous/bypass path that does not enqueue may borrow a caller buffer only for the duration
+  of the call and must be explicitly flagged; it may never store a bare pointer. Cancellation/reset releases
+  handles only after callbacks/in-flight work finish; no dangling pointer/double free. Tests exercise
+  enqueue→release, split shared slices, cancel/reset, and synchronous borrow.
 - `DmaInitiator`/`DmaPort` IP-facing interface; `LegacyDmaChannelAdapter` wraps current `DmaChannel` for
   unmodified ISP/LDC/SIP.
 - `SocTransaction`/TLM extension carries `logical_master_id`, `stream_id`, security/privilege/access/cache
@@ -31,26 +41,36 @@ Functional profile unchanged and avoiding duplicate timing.
 Plan review requires the following before fabric is considered complete
 (`20-hybrid-soc-integration-contracts.md` §4):
 
-- **Managed transaction lifetime:** replace raw `uint8_t *data` ownership ambiguity with an explicit
-  refcounted/owned payload handle (e.g. `std::shared_ptr<DmaPayload>` or fabric-owned buffer token with
-  acquire/release semantics) used by queued/split/spawned bursts; caller may release after enqueue only if
-  contract says so; no queued transaction holds a bare pointer past caller lifetime. TLM extension carries a
-  stable request/burst ID and generation; test payload destruction/lifetime with queued requests and
-  cancellation/reset. Document synchronous vs deferred completion ownership.
+- **Managed transaction lifetime:** the interface declaration uses the refcounted `DmaPayloadHandle` above
+  for `DmaRequest`, queued transactions and split `DmaBurst` objects; no raw `uint8_t *data` pointer is
+  stored. Caller release after enqueue, shared split slices, cancellation/reset release and synchronous
+  borrow are governed by the explicit lifetime contract above. TLM extension carries stable request/burst IDs
+  and generation; test payload destruction/lifetime with queued requests and cancellation/reset.
 - **Backpressure, cancellation, partial progress, ordering, errors:** explicit non-blocking `QUEUE_FULL` and
   timed blocking path with bounded limits; cancel/reset with generation increments drops uncommitted work and
   emits no stale completion/IRQ; multi-burst partial completion reports exact completed bursts/bytes (no
   rollback); per-master ordering (`DEVICE_STRICT`) preserved across splits; target error stops further bursts
   and returns explicit error; test each matrix case.
-- **Splitting rules:** split before **both** 4 KiB boundary and any `SocAddressMap` region/target boundary so
-  no burst crosses regions/targets or pages; then obey max burst/beat/16-beat limits. Tests cover 4 KiB split
-  and adjacent-region split with distinct target/permission results.
+- **Canonical 9-stage pipeline:** Phase 3 and Phase 4 use the exact order in
+  `20-hybrid-soc-integration-contracts.md` §4.2–4.3:
+  1 master identity/request validation (Phase 3 ingress + registry) → 2 firewall (Phase 4; Phase 3 hook
+  default ALLOW) → 3 IOVA 4 KiB segmentation (Phase 4; Phase 3 BYPASS hook segments at 4 KiB) → 4 SMMU
+  translation/per-segment permissions (Phase 4) → 5 physical address decode (Phase 3 `AddressDecoder`) →
+  6 physical region/target split (Phase 3) → 7 burst/beat split (Phase 3) → 8 per-target queue/WRR/timing
+  (Phase 3) → 9 target memory service (Phase 2/5). Phase 3 installs fixed hooks for stages 2–4 with default
+  allow/bypass; Phase 4 replaces them. No phase reorders these stages or adds another translation/arbitration.
+- **Splitting rules:** split at 4 KiB boundaries in stage 3 (before translation), then at `SocAddressMap`
+  physical region/target boundaries in stage 6 (after decode), then burst/beat limits in stage 7; no burst
+  crosses a page/region/target. Tests cover 4 KiB split and adjacent-region split with distinct target/
+  permission results.
 - **DMA routing / SMMU single-owner contract:** implement the path table in
-  `20-hybrid-soc-integration-contracts.md` §4.1 and record the pre-translated QEMU route decision **D3**
-  (option A `master_id=0` direct to QEMU `address_space_memory` vs option B new manifest master route) with
-  QEMU source/qtest evidence before migrating ISP/LDC/SIP. Migrated SystemC-fabric masters must never use
-  legacy QEMU fabric/SMMU master routes 2/3 (no double arbitration or double translation); if not validated,
-  migration stays gated. QEMU-native masters remain QEMU-owned until coordinated owner transfer.
+  `20-hybrid-soc-integration-contracts.md` §4.1 and record decision **D3** (QWP-4: option A `master_id=0`
+  direct to QEMU `address_space_memory`, proven by QEMU source + qtest, vs option B new manifest master route
+  in QWP-4 with qtest). QWP-4 is a separate QEMU-repository work package (contract §1.7), not a Phase 3 cosim
+  change; Phase 3 migration of ISP/LDC/SIP requires QWP-4 pass before committing to QEMU RAM. Migrated
+  SystemC-fabric masters must never use legacy QEMU fabric/SMMU master routes 2/3 (no double arbitration or
+  double translation); if QWP-4 is not validated, migration stays gated. QEMU-native masters remain
+  QEMU-owned until coordinated owner transfer.
 - **Migration completes in Phase 3:** ISP, LDC and SIP (HSM ABI) are all migrated to the common fabric/legacy
   adapter in this phase, preserving Functional behavior and golden/KAT vectors; remove their per-IP DMA
   `dma_delay()` when fabric owns DMA timing (no double count). Phase 6 therefore does not re-do this migration.
@@ -60,15 +80,23 @@ Plan review requires the following before fabric is considered complete
 
 ## Fabric behavior
 
-- Address decode via `SocAddressMap`; unmapped → defined address error, no side effect; 40-bit model address.
-- Burst splitter: default max burst 256 B, beat 16 B, max 16 beats; split before 4 KiB boundary; never cross.
+- Pipeline: operate strictly in the canonical 9-stage order above; Phase 3 installs stage-2 firewall hook
+  (default ALLOW) and stages-3/4 SMMU hook (default BYPASS identity per 4 KiB segment) that Phase 4 replaces.
+- Address decode via `SocAddressMap` in stage 5 after translation; unmapped → defined address error, no side
+  effect; 40-bit model address.
+- Burst splitter: default max burst 256 B, beat 16 B, max 16 beats; split after stage-6 physical region/target
+  split; never cross a 4 KiB, region or target boundary.
 - Bounded queues: per-master outstanding 4 (hard max 16), per-master queue 16, per-target outstanding 8,
   total fabric queue 256; queue-full returns explicit `QUEUE_FULL` in non-blocking mode or blocks in timed
   blocking mode; no unbounded fan-out.
 - Per-target WRR arbitration: weights 1–8 default 1; one burst per grant; round-robin pointer advance; optional
   age boost threshold; deterministic for identical schedule; independent targets progress independently.
-- Timing: `T_request = T_ingress + T_translation + T_queue_wait + T_arbitration + T_fabric_transfer +
-  T_target_service + T_response`; `T_fabric_transfer = setup_ns + ceil(burst_bytes / bytes_per_sec)`.
+- Timing (all components explicitly in ns; `sc_time` conversion only via documented ns→sc_time helper):
+  `T_request_ns = T_ingress_ns + T_translation_ns + T_queue_wait_ns + T_arbitration_ns + T_fabric_transfer_ns
+  + T_target_service_ns + T_response_ns`, where `T_translation_ns` includes explicit
+  `T_page_walk_ns` on TLB miss (zero on TLB hit) and
+  `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)`.
+  `burst_bytes` is bytes, `bytes_per_second` is bytes/s, `setup_latency_ns` is ns; result is integer ns.
 - Ordering: `DEVICE_STRICT` per-master order; ordered writes to same target preserve order; partial multi-burst
   writes report completed bytes/bursts, no rollback; atomics/exclusives unsupported (explicit error).
 - Profiles: Functional keeps zero modeled time and validates address/security, may bypass arbitration; Timed
@@ -96,30 +124,40 @@ docs/architecture/dma-routing-ownership.md   # path/owner table + decision D3 ev
 
 **Modify:** `src/platform/autovsoc_top.cpp` (construct Fabric/MemoryService), `include/infrastructure/
 soc_config.*` (fabric params), `Makefile`, docs/verification. Migrate IPs one-by-one only after legacy
-adapter works: `ips/isp`, `ips/ldc`, `ips/sip` (remove only their DMA `dma_delay()` when fabric timing owns it).
+adapter works and QWP-4 pre-translated route passes: `ips/isp`, `ips/ldc`, `ips/sip` (remove only their DMA
+`dma_delay()` when fabric timing owns it).
 
 ## Tasks
 
-1. Define transaction attributes/extension + refcounted payload handle/lifetime rules; unit test clone/copy,
-   payload ownership, validation.
-2. Implement BurstSplitter (region/target + 4 KiB + max burst/beat/16-beat) and AddressDecoder over
-   `SocAddressMap`.
-3. Implement per-master ingress, per-target queues, WRR + age boost, queue saturation policy, explicit
-   ordering/partial/error semantics.
-4. Implement FabricTimingConfig and queue/service accounting; trace/counters (bytes/bursts/wait/starvation).
-5. Record decision D3 (pre-translated QEMU route) with QEMU source/qtest evidence; document path/owner table.
+1. Define transaction attributes/extension + `DmaPayloadHandle` with exact lifetime contract; unit test
+   clone/copy, enqueue→release, shared split slices, validation.
+2. Implement canonical stage order hooks (stages 2 firewall default ALLOW, stages 3/4 SMMU default BYPASS
+   4 KiB identity), AddressDecoder (stage 5), physical region/target segmenter (stage 6), BurstSplitter
+   (stage 7) over `SocAddressMap`.
+3. Implement per-master ingress/validation (stage 1), per-target queues/WRR/age boost/backpressure
+   (stage 8), explicit ordering/partial/error semantics.
+4. Implement `FabricTimingConfig` with explicit `_ns` units (including formula
+   `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)` and
+   `T_page_walk_ns` slot), queue/service accounting; trace/counters (bytes/bursts/wait/starvation).
+5. Record decision D3 and QWP-4 status (separate QEMU work package; option A source proof/qtest or option B
+   QWP code+qtest) before migration; document path/owner table in `dma-routing-ownership.md`.
 6. Implement `LegacyDmaChannelAdapter`; keep ISP/LDC/SIP Functional behavior byte-identical.
 7. Add synthetic masters (NPU/GPU/Ethernet/DMAC placeholders with no fake IP behavior) for contention tests.
 8. Add generation cancellation and partial-completion accounting; reset-cancel tests.
-9. Migrate ISP first, then LDC, then SIP/HSM to fabric; verify golden/KAT byte-identical, no double timing;
-   migration completes in Phase 3; update docs/routing-ownership table.
+9. Migrate ISP first, then LDC, then SIP/HSM to fabric after QWP-4 passes; verify golden/KAT byte-identical,
+   no double timing; migration completes in Phase 3; update docs/routing-ownership table.
 
 ## Tests (mandatory fabric matrix)
 
+- Canonical pipeline order test: hooks/observers verify stages 1→2→3→4→5→6→7→8→9 in exact order, including
+  default Phase 3 ALLOW/BYPASS hooks; no stage reorder.
 - Address decode mapped regions; unmapped access returns address error with no side effect.
 - Overlap detection before elaboration; range-overflow safe rejection.
 - Burst splitting larger than burst max; 4 KiB boundary split; region/target boundary split; beat/burst count
-  correctness; no burst crosses a region/target.
+  correctness; no burst crosses a page/region/target.
+- Timing units test: formula with known burst_bytes/bytes_per_second/setup_latency_ns equals integer ns
+  (e.g. 256 B at 8 GB/s + 10 ns = 10 + ceil(32 ns)=42 ns); all terms `_ns`; `T_page_walk_ns` zero on TLB
+  hit and counted once on miss; no double count with per-IP timing.
 - Payload lifetime: enqueue then release caller handle; cancellation/reset with queued requests; no dangling
   pointer/double free; TLM extension clone/copy preserves request/generation identity.
 - Error/partial/ordering: target fails on burst N (completed bytes/bursts exact, later bursts not issued);
@@ -137,8 +175,13 @@ adapter works: `ips/isp`, `ips/ldc`, `ips/sip` (remove only their DMA `dma_delay
 - Mandatory fabric tests pass; 5 legacy standalone binaries + QEMU 37/37 pass.
 - ISP/LDC/SIP use common fabric in timed mode; three synthetic masters contend deterministically.
 - Functional profile behavior unchanged; no per-IP DMA delay counted alongside fabric delay.
-- Decision D3 (pre-translated route) recorded with evidence; migrated ISP/LDC/SIP path never re-enters QEMU
-  fabric/SMMU master 2/3; path/owner table matches actual transactions.
+- Canonical 9-stage pipeline order matches `20-hybrid-soc-integration-contracts.md` §4.2–4.3 and is tested;
+  stage-2 firewall and stages-3/4 SMMU hooks are correctly placed for Phase 4 replacement.
+- Decision D3 / QWP-4 (pre-translated route) recorded with QEMU source/qtest evidence before migration;
+  migrated ISP/LDC/SIP path never re-enters QEMU fabric/SMMU master 2/3; path/owner table matches actual
+  transactions.
+- `DmaRequest`/`DmaBurst` use `DmaPayloadHandle` only (no raw `uint8_t *data`); lifetime tests pass.
+- All timing formulas use explicit ns units and pass unit tests.
 - Phase 3 docs/traceability updated (including `dma-routing-ownership.md`); Phase 4 entry: fabric + address
   map + security attributes ready. Phase 5.5 gate follows Phase 5.
 

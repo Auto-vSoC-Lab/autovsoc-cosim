@@ -1,0 +1,350 @@
+#include <systemc>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "interconnect/firewall.h"
+#include "smmu/descriptor.h"
+#include "smmu/system_mmu.h"
+#include "memory/sparse_memory.h"
+
+using namespace autovsoc;
+
+static int failures = 0;
+
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__,     \
+                         #cond);                                             \
+            failures++;                                                      \
+        }                                                                    \
+    } while (0)
+
+class WalkerRam : public WalkerMemory {
+public:
+    std::map<uint64_t, uint8_t> bytes;
+    bool fail = false;
+
+    void write64(uint64_t addr, uint64_t v)
+    {
+        for (unsigned i = 0; i < 8; ++i) {
+            bytes[addr + i] = static_cast<uint8_t>(v >> (8u * i));
+        }
+    }
+    bool read(uint64_t addr, uint8_t *buf, size_t len) override
+    {
+        if (fail) {
+            return false;
+        }
+        for (size_t i = 0; i < len; ++i) {
+            auto it = bytes.find(addr + i);
+            buf[i] = it == bytes.end() ? 0 : it->second;
+        }
+        return true;
+    }
+};
+
+static SmmuContext make_ctx(uint64_t root = 0x10000000ull)
+{
+    SmmuContext c;
+    c.enabled = true;
+    c.mode = SmmuMode::Translate;
+    c.sec_allowed = 3;
+    c.r_perm = true;
+    c.w_perm = true;
+    c.ttbr = root;
+    c.walker_base = 0x10000000ull;
+    c.walker_size = 0x4000ull;
+    c.input_width = 40;
+    c.output_width = 40;
+    return c;
+}
+
+static void map_page(WalkerRam &ram, uint32_t l2_index, uint64_t leaf)
+{
+    ram.write64(0x10000000ull + 0 * 8, encode_table_descriptor(0x10002000ull));
+    ram.write64(0x10002000ull + 0 * 8, encode_table_descriptor(0x10003000ull));
+    ram.write64(0x10003000ull + l2_index * 8ull, leaf);
+}
+
+static DmaAttributes attrs(DmaAccessType access = DmaAccessType::Read,
+                           SecurityState sec = SecurityState::NonSecure,
+                           PrivilegeLevel priv = PrivilegeLevel::Privileged,
+                           uint16_t master = 1, uint16_t stream = 0x10)
+{
+    DmaAttributes a;
+    a.logical_master_id = master;
+    a.requester_id = master;
+    a.stream_id = stream;
+    a.access_type = access;
+    a.security = sec;
+    a.privilege = priv;
+    return a;
+}
+
+static void test_descriptors_and_context()
+{
+    uint64_t next = 0;
+    CHECK(decode_table_descriptor(encode_table_descriptor(0x10002000ull), next));
+    CHECK(next == 0x10002000ull);
+    CHECK(!decode_table_descriptor(1ull, next));
+    CHECK(!decode_table_descriptor(encode_table_descriptor(0x10002000ull) |
+                                   (1ull << 2), next));
+
+    SmmuLeaf leaf;
+    uint64_t raw = encode_leaf_descriptor(0x80000000ull, true, true, true,
+                                          true, false);
+    CHECK(decode_leaf_descriptor(raw, leaf));
+    CHECK(leaf.pa_page == 0x80000000ull && leaf.r && leaf.w && leaf.user &&
+          leaf.secure && !leaf.non_secure);
+    CHECK(!decode_leaf_descriptor(raw | (1ull << 7), leaf));  // reserved
+    CHECK(!decode_leaf_descriptor(
+        encode_leaf_descriptor(0x80000000ull, false, true, true, true, true),
+        leaf));  // W without R
+
+    SmmuContext c = make_ctx();
+    std::string err;
+    CHECK(validate_context(c, &err));
+    c.ttbr = 0x10001000ull;
+    CHECK(!validate_context(c, &err));
+    c = make_ctx();
+    c.walker_size = 0;
+    CHECK(!validate_context(c, &err));
+    c = make_ctx();
+    c.input_width = 20;
+    CHECK(!validate_context(c, &err));
+}
+
+static void test_translation_and_faults()
+{
+    WalkerRam ram;
+    // IOVA 0x2000: L0[0], L1[0], L2[2] leaf -> PA page 0x80000000.
+    map_page(ram, 2, encode_leaf_descriptor(0x80000000ull, true, true, true,
+                                            true, true));
+    SystemMmu mmu;
+    mmu.set_walker_memory(&ram);
+    CHECK(mmu.configure_stream(0x10, make_ctx()));
+
+    uint64_t pa = 0;
+    FaultReason reason;
+    CHECK(mmu.translate_addr(0x10, 0x2000, 4,
+                             attrs(DmaAccessType::Write), pa, reason));
+    CHECK(pa == 0x80000000ull);
+    CHECK(mmu.page_walks() == 1);
+    // TLB hit.
+    CHECK(mmu.translate_addr(0x10, 0x2000, 4,
+                             attrs(DmaAccessType::Write), pa, reason));
+    CHECK(mmu.page_walks() == 1);
+    CHECK(mmu.tlb().hits() >= 1);
+
+    // Change leaf PA; without invalidation TLB still returns old mapping.
+    map_page(ram, 2, encode_leaf_descriptor(0x81000000ull, true, true, true,
+                                            true, true));
+    CHECK(mmu.translate_addr(0x10, 0x2000, 4, attrs(), pa, reason));
+    CHECK(pa == 0x80000000ull);
+
+    // CONTEXT invalidation bumps generation and forces walk to new PA.
+    std::string err;
+    CHECK(mmu.invalidate_context(0x10, &err));
+    CHECK(mmu.streams().generation(0x10) == 2);
+    CHECK(mmu.translate_addr(0x10, 0x2000, 4, attrs(), pa, reason));
+    CHECK(pa == 0x81000000ull);
+    CHECK(mmu.page_walks() == 2);
+
+    // RANGE invalidation removes matching entries without generation bump.
+    uint32_t gen_before = mmu.streams().generation(0x10);
+    CHECK(mmu.invalidate_range(0x10, 0x2000, 1, &err));
+    CHECK(mmu.streams().generation(0x10) == gen_before);
+    CHECK(!mmu.invalidate_range(0x10, 0x2000, 0, &err));
+    CHECK(!mmu.invalidate_range(0x10, 0xfffff00000ull, 1048576, &err));
+    CHECK(!mmu.invalidate_range(0x99, 0, 1, &err));
+
+    // Permission matrix: leaf read-only rejects write even if context allows.
+    WalkerRam ram2;
+    map_page(ram2, 2, encode_leaf_descriptor(0x80000000ull, true, false, false,
+                                             true, true));
+    SystemMmu mmu2;
+    mmu2.set_walker_memory(&ram2);
+    CHECK(mmu2.configure_stream(0x10, make_ctx()));
+    CHECK(mmu2.translate_addr(0x10, 0x2000, 4, attrs(), pa, reason));
+    CHECK(mmu2.translate_addr(0x10, 0x2000, 4,
+                              attrs(DmaAccessType::Write), pa, reason) == false);
+    CHECK(reason == FaultReason::PermissionDenied);
+    // User privilege denied when leaf U=0.
+    CHECK(!mmu2.translate_addr(0x10, 0x2000, 4,
+                               attrs(DmaAccessType::Read,
+                                     SecurityState::NonSecure,
+                                     PrivilegeLevel::User), pa, reason));
+    CHECK(reason == FaultReason::PermissionDenied);
+
+    // BYPASS / ABORT / unknown / disabled behavior.
+    SystemMmu mmu3;
+    SmmuContext bypass = make_ctx();
+    bypass.mode = SmmuMode::Bypass;
+    bypass.sec_allowed = 2;  // non-secure only for security-deny test
+    CHECK(mmu3.configure_stream(0x11, bypass));
+    CHECK(mmu3.translate_addr(0x11, 0x12340000ull, 8, attrs(), pa, reason));
+    CHECK(pa == 0x12340000ull);
+    CHECK(!mmu3.translate_addr(0x11, 0x12340000ull, 8,
+                               attrs(DmaAccessType::Read, SecurityState::Secure),
+                               pa, reason));
+    CHECK(reason == FaultReason::PermissionDenied);
+    SmmuContext abort_ctx = make_ctx();
+    abort_ctx.mode = SmmuMode::Abort;
+    CHECK(mmu3.configure_stream(0x12, abort_ctx));
+    CHECK(!mmu3.translate_addr(0x12, 0, 4, attrs(), pa, reason));
+    CHECK(reason == FaultReason::StreamDisabled);
+    CHECK(!mmu3.translate_addr(0x13, 0, 4, attrs(), pa, reason));
+    CHECK(reason == FaultReason::UnmappedStream);
+    mmu3.set_enabled(false);
+    CHECK(!mmu3.translate_addr(0x11, 0, 4, attrs(), pa, reason));
+    CHECK(reason == FaultReason::SmmuDisabled);
+
+    // Walker range failure.
+    WalkerRam ram3;
+    map_page(ram3, 2, encode_leaf_descriptor(0x80000000ull, true, true, true,
+                                             true, true));
+    SystemMmu mmu4;
+    mmu4.set_walker_memory(&ram3);
+    SmmuContext small = make_ctx();
+    small.walker_size = 0x2000;  // L1/L2 outside window -> walker range fault
+    CHECK(mmu4.configure_stream(0x10, small, &err));
+    CHECK(!mmu4.translate_addr(0x10, 0x2000, 4, attrs(), pa, reason));
+    CHECK(reason == FaultReason::WalkerRange);
+}
+
+static void test_fault_snapshot_lifecycle()
+{
+    SystemMmu mmu;
+    mmu.set_enabled(false);
+    uint64_t pa = 0;
+    FaultReason reason;
+    DmaAttributes a1 = attrs(DmaAccessType::Read, SecurityState::NonSecure,
+                             PrivilegeLevel::Privileged, 1, 0x10);
+    DmaAttributes a2 = attrs(DmaAccessType::Write, SecurityState::NonSecure,
+                             PrivilegeLevel::Privileged, 2, 0x11);
+    DmaAttributes a3 = attrs(DmaAccessType::Read, SecurityState::NonSecure,
+                             PrivilegeLevel::Privileged, 3, 0x12);
+    CHECK(!mmu.translate_addr(0x10, 0x1000, 4, a1, pa, reason));
+    CHECK(mmu.faults().first_fault_latched());
+    CHECK(mmu.faults().global_record().logical_master_id == 1);
+    CHECK(!mmu.translate_addr(0x11, 0x2000, 4, a2, pa, reason));
+    CHECK(mmu.faults().late_count() == 1);
+    FaultSnapshot snap0 = mmu.faults().snapshot(10);
+    CHECK(snap0.valid && snap0.record.logical_master_id == 1 &&
+          snap0.record.reason == FaultReason::SmmuDisabled);
+    FaultSnapshot snap1 = mmu.faults().snapshot(11);
+    CHECK(snap1.valid && snap1.epoch == 1 && snap1.record.logical_master_id == 1);
+
+    // W1C clears global latch/overflow but preserves active snapshots.
+    mmu.faults().w1c_global();
+    CHECK(!mmu.faults().first_fault_latched());
+    CHECK(snap0.valid);
+    CHECK(mmu.faults().snapshot(12).record.logical_master_id == 0);
+
+    // New fault after W1C latches a new global record; old snapshot intact.
+    CHECK(!mmu.translate_addr(0x12, 0x3000, 4, a3, pa, reason));
+    CHECK(mmu.faults().global_record().logical_master_id == 3);
+    FaultSnapshot still0 = mmu.faults().snapshot(10);
+    CHECK(still0.epoch == 2 && still0.record.logical_master_id == 3);
+    CHECK(mmu.faults().release(10));
+    CHECK(!mmu.faults().release(99));
+    mmu.faults().reset();
+    CHECK(!mmu.faults().first_fault_latched());
+}
+
+static void test_firewall_and_fabric_integration()
+{
+    SocAddressMap map;
+    std::string err;
+    AddressRegion dram;
+    dram.id = "dram";
+    dram.name = "DRAM";
+    dram.base = 0x80000000ull;
+    dram.size = 0x10000ull;
+    dram.kind = RegionKind::Ram;
+    dram.owner = "qemu";
+    dram.cpu_access = "rw";
+    dram.dma_access = "rw";
+    dram.backend = "qemu_ram";
+    dram.security_policy = "none";
+    dram.reset_policy = "ddr";
+    dram.mapping_owner = "qemu_machine";
+    dram.backend_addr_limit = 1ull << 32;
+    CHECK(map.add_region(dram, &err));
+
+    SparseMemory mem_target(0x80000000ull, 0x10000ull);
+    MemoryService mem(&map);
+    CHECK(mem.attach_target("dram", &mem_target, &err));
+
+    WalkerRam ram;
+    map_page(ram, 2, encode_leaf_descriptor(0x80000000ull, true, true, true,
+                                            true, true));
+    SystemMmu mmu;
+    mmu.set_walker_memory(&ram);
+    CHECK(mmu.configure_stream(0x10, make_ctx()));
+
+    Firewall firewall;
+    firewall.add_allowed_iova(5, 0x2000, 0x1000);
+    Firewall::RegionPolicy rp;
+    rp.allow_read = true;
+    rp.allow_write = true;
+    rp.secure_only = false;
+    firewall.set_region_policy("dram", rp);
+
+    DmaFabric fabric(map, mem);
+    fabric.set_firewall_hook(&firewall);
+    fabric.set_smmu_hook(&mmu);
+    fabric.set_post_translation_policy(&firewall);
+    DmaPayloadHandle payload = std::make_shared<DmaPayload>(16, 0x5c);
+    DmaRequest req;
+    req.address = 0x2000;
+    req.command = DmaCommand::Write;
+    req.payload = payload;
+    req.length = 16;
+    req.attributes = attrs(DmaAccessType::Write, SecurityState::NonSecure,
+                           PrivilegeLevel::Privileged, 5, 0x10);
+    DmaFabricResult res = fabric.submit(req);
+    CHECK(res.ok());
+    CHECK(res.bytes_completed == 16);
+
+    std::vector<uint8_t> got(16, 0);
+    MemoryRequest mr;
+    mr.address = 0x80000000ull;
+    mr.data = got.data();
+    mr.length = 16;
+    mr.attributes.initiator = MemoryInitiator::Dma;
+    CHECK(mem.read(mr).ok());
+    for (uint8_t b : got) {
+        CHECK(b == 0x5c);
+    }
+
+    // Pre-translation firewall IOVA range denial.
+    DmaRequest outside = req;
+    outside.address = 0x3000;
+    CHECK(fabric.submit(outside).error == DmaError::ConfigError);
+
+    // Post-translation physical region policy denial.
+    rp.secure_only = true;
+    firewall.set_region_policy("dram", rp);
+    CHECK(fabric.submit(req).error == DmaError::ConfigError);
+}
+
+int sc_main(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    test_descriptors_and_context();
+    test_translation_and_faults();
+    test_fault_snapshot_lifecycle();
+    test_firewall_and_fabric_integration();
+    if (failures) {
+        std::fprintf(stderr, "SMMU TESTS FAILED: %d\n", failures);
+        return 1;
+    }
+    std::printf("ALL SMMU TESTS PASSED\n");
+    return 0;
+}

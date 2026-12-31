@@ -12,6 +12,7 @@ enum class DmaMemoryAttribute { Normal, Device };
 struct DmaAttributes {
     uint16_t logical_master_id = 0;
     uint16_t stream_id = 0;
+    uint16_t requester_id = 0;
     uint32_t substream_id = 0;
     SecurityState security = SecurityState::NonSecure;
     PrivilegeLevel privilege = PrivilegeLevel::Privileged;

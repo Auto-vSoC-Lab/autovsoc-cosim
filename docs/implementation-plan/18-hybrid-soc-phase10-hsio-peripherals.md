@@ -1,8 +1,29 @@
 # Hybrid SoC Phase 10 — High-speed IO and remaining peripherals
 
-Status: planned (gated; not authorized until Phase 3/4/7/9 accepted)
-Depends on: Phase 3 fabric, Phase 4 SMMU/firewall, Phase 7 clock/power/reset/IRQ/timestamp
+Status: planned (gated; not authorized until Phase 5.5 and Phase 3/4/7 interfaces accepted)
+Depends on: Phase 3 fabric, Phase 4 SMMU/firewall, Phase 7 clock/power/reset/IRQ/timestamp; not Phase 9
 Spec: spec §8.7, §8.10, §16 Phase 10, §14.3/14.4
+
+## Review corrections (plan review 2026-12-31)
+
+- **Priority and schedule:** implement CAN and Ethernet (plus PTP/timestamp binding) **before** PCIe and UFS.
+  CAN/Ethernet supply the concrete abstract peer transport for SAIL only at the interface level; Phase 10 may
+  run in parallel with Phase 9 once Phase 3/4/7 interfaces are stable. There is **no reverse dependency**:
+  Phase 10 does not require Phase 9, and Phase 9's SAIL CAN/Ethernet tests work with an abstract peer without
+  Phase 10.
+- **QEMU proxy integration:** all new SystemC peripherals use the Phase 1 manifest-driven proxy descriptor,
+  device-ID allocation namespace, IRQ aggregator/wire contract and control-client interface
+  (`20-hybrid-soc-integration-contracts.md` §1). No ad-hoc QEMU proxy placement; new wires/apertures require a
+  coordinated QEMU-fork patch + qtest. Unproven devices stay hardware-local/test-only at non-conflicting
+  apertures and are not claimed QEMU-visible.
+- **Owner migration gate:** QEMU currently owns GPEX PCIe, CANFD, LAN9118 Ethernet, I2C, SPI, GPIO, timers, WDT,
+  UART, mailbox/sysctrl. Each device must have exactly one owner recorded in the ownership matrix; moving a
+  window from QEMU to SystemC requires coordinated QEMU removal/disable + updated qtests. Until then, keep
+  QEMU-owned devices as owners and gate SystemC replacements as test-only; no duplicate at same
+  address/state/register/IRQ.
+- **Phase 7 infrastructure reuse:** clock/reset/PLL/power/timestamp/IRQ come from Phase 7; Phase 10 does not
+  add duplicate global-timer/global-timestamp/reset/PLL blocks. System DMAC/IO-DMAC use Phase 3 fabric/SMMU.
+- **Phase 5.5 gate:** Phase 10 starts only after the bootable slice passes; no Phase 6+ work before that gate.
 
 ## Goal
 
@@ -56,8 +77,9 @@ DMA via shared fabric/SMMU, explicit errors/timeouts/reset, and no duplicate own
 
 - I2C: 1–2 buses, targets, timeout/NACK; SPI: standard bus + Octal-SPI abstraction; GPIO: 32 pins input/output/
   IRQ/pinmux; Watchdog: timeout/window model asks ResetController (never mutates unrelated IPs); Timer:
-  SystemC global timer plus QEMU CPU architectural timer (avoid duplicate global-time authority); PinMux:
-  function selection + conflict detection; IO-DMAC: 4 channels via fabric.
+  SystemC timer uses the Phase 7 global timestamp authority; QEMU CPU architectural timer stays QEMU-owned
+  (no duplicate global-time authority); PinMux: function selection + conflict detection; IO-DMAC: 4 channels
+  via Phase 3 fabric.
 - Requirements: each SystemC peripheral registers MMIO/IRQ/reset/clock/DMA in config; QEMU-native generic
   peripherals documented owner/address; PinMux conflicts detectable; unsupported operations explicit error.
 
@@ -100,12 +122,16 @@ QEMU GPEX/CAN/ETH/I2C/SPI/GPIO/timer/WDT owner removal as separate QEMU-fork cha
   ResetController with isolation; Timer/global timestamp consistency; IO-DMAC fabric transfer.
 - Existing 5 standalone binaries + QEMU 37/37 pass; no duplicate owner; explicit `UNSUPPORTED` for omitted
   features (e.g. full MSI-X, extended UFS abort, analog PHY).
+- Proxy/owner tests: new peripherals validate manifest-driven proxy descriptors/IRQ mapping; QEMU-owned windows
+  are not duplicated; gated/test-only devices are labelled and not claimed QEMU-visible; CAN/Ethernet tests
+  pass without Phase 9 and Phase 9 abstract peer tests pass without Phase 10.
 
 ## Acceptance gate
 
 - Positive and negative interface tests pass; DMA via common fabric/MMU; link/timeout/target errors reported;
   no fake-success stubs; single owner per device/window documented.
-- Phase 10 docs/register maps/traceability updated; Phase 11 entry ready.
+- Phase 10 docs/register maps/traceability updated (owner table/proxy manifest entries, CAN/Ethernet first);
+  Phase 11 entry ready.
 
 ## Risks / TBDs
 

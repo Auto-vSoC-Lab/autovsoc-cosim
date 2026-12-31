@@ -4,6 +4,11 @@ Status: planned (gated; not authorized until Phase 4 accepted)
 Depends on: Phase 2 MemoryService, Phase 3 Fabric, Phase 4 SMMU; Phase 0 CPU-memory mode
 Spec: spec §6.4, §16 Phase 5, §14.3 mandatory memory tests
 
+**Post-phase gate:** acceptance of Phase 5 requires the Phase 5.5 bootable hybrid vertical slice
+(`21-hybrid-soc-phase5.5-bootable-slice.md`) to pass before Phase 6+ implementation starts. DRAM size/model
+must match the manifest/QEMU `-m` agreement and the memory accessibility matrix (no duplicate backing; CPU
+bypass explicitly reported).
+
 ## Goal
 
 Make DRAM a measurable shared resource for SystemC-initiated traffic with a configurable behavioral

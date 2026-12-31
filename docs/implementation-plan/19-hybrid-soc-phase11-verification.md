@@ -9,6 +9,28 @@ Spec: spec §14, §16 Phase 11, §18, §20, Appendix C
 Prove the complete reduced hybrid platform end to end, tune performance without changing functions, and
 publish reproducible evidence, limitations, unsupported-feature manifest and release manifest.
 
+## Review corrections (plan review 2026-12-31) — mandatory verification updates
+
+- **Phase 5.5 bootable slice is an early gate and a regression case:** its real-QEMU firmware run
+  (MMIO→SystemC IP→fabric/SMMU/DRAM→QEMU RAM→IRQ→CPU verify + reset/cancel + run manifest) must be repeated in
+  Phase 11 with the final build; failure blocks final sign-off. No "direct C++ unit test only" evidence is
+  accepted as end-to-end proof.
+- **Architecture/ownership references:** verification reports cite and verify against
+  `20-hybrid-soc-integration-contracts.md` (ownership diagram, QEMU boundary, memory accessibility matrix, DMA
+  routing/SMMU ownership, revised dependency graph) and Phase 0 `qemu-systemc-time-sync.md`; check that
+  implementation/owner tables match actual transaction paths and reject duplicate owner/backing.
+- **Time-sync verification:** run Phase 0 time-sync prototype tests in the final environment; record measured
+  QEMU virtual clock vs SystemC time behavior across blocking MMIO, DMA, IRQ and timed jobs, monotonicity,
+  drift/deadlock checks and timestamp ordering. No synchronized global CPU/SystemC time claim without evidence;
+  host wall-clock never used for modeled timestamps.
+- **Integration-contract verification:** test manifest-driven generic proxy/device-ID allocation, IRQ
+  aggregator/wire expansion, SystemC→QEMU control interface (or explicit `UNSUPPORTED` when no endpoint),
+  address-map manifest/QEMU drift check, memory accessibility policy (CPU-visible vs hardware-local/DMA-only),
+  SMMU single-owner/no-double-translation and pre-translated route evidence (D3). Gated/test-only devices must
+  not be reported as QEMU-visible.
+- **Phase 5.5 gate / sequence:** Phase 11 runs after all phases and after the Phase 5.5 pass; if any gate
+  failed, list it as blocking rather than averaging results.
+
 ## Tasks
 
 1. **Full verification suites**
@@ -26,6 +48,8 @@ publish reproducible evidence, limitations, unsupported-feature manifest and rel
      - E Safety fault: DCLS mismatch/sensor fault; Safety Monitor reaction; IRQ/reset/isolation only configured
        domains.
      - F SCP power sequence: SCP powers down NPU; request blocked/deferred; wake; NPU reinit/accepts command.
+     - G Phase 5.5 bootable slice rerun: real QEMU APP firmware MMIO→ISP/LDC/SIP→fabric/SMMU/DRAM→QEMU RAM→IRQ
+       →CPU verify; reset/cancellation; deterministic repeat; run manifest.
 2. **Fabric/MMU/memory mandatory matrices** (spec §14.2–14.3): address decode/unmapped/overlap/overflow/burst
    split/4KiB boundary/WRR fairness/weighted/queue full/target contention/independent targets/reset queued and
    during service/target error/security attributes/stream isolation/trace correlation; memory ROM/SRAM/sparse
@@ -33,9 +57,12 @@ publish reproducible evidence, limitations, unsupported-feature manifest and rel
 3. **IP golden/error matrices** (spec §14.4): CSI/camera, ISP/LDC, NPU, HSM/SIP, OTP/lifecycle, Secure Debug,
    GPU/DPU, Codec, PCIe, UFS, Ethernet, CAN, SAIL, SCP, Watchdog — positive/negative, fault injection, reset,
    IRQ, unsupported-operation explicit errors.
-4. **QEMU integration tests** (spec §14.5): CPU reset vector/Boot ROM; MMIO each SystemC IP; IRQ reaches
-   intended CPU; CPU reset/release; SystemC DMA to QEMU RAM; CPU/DMA shared visibility per cache policy;
-   QEMU restart/disconnect no dangling request; multi-QEMU sync only if implemented (currently not).
+4. **QEMU integration tests** (spec §14.5): CPU reset vector/Boot ROM; MMIO each SystemC IP; generic proxy/
+   device-ID/IRQ aggregator/control-client contract tests; IRQ reaches intended CPU; CPU reset/release/power
+   via approved endpoint or explicit `UNSUPPORTED`; SystemC DMA to QEMU RAM through pre-translated route;
+   CPU/DMA shared visibility per cache policy and memory accessibility matrix; QEMU restart/disconnect no
+   dangling request; multi-QEMU sync only if implemented (currently not); QEMU virtual clock vs SystemC time
+   sync tests (measured, no false global-time claim).
 5. **Performance tuning/limits**
    - Benchmark developer PC by profile (`functional`, `fast_virtual_platform`, `timed`, gated
      `architectural_fabric` only if validated); optimize allocations/queues without changing functions;
@@ -50,6 +77,9 @@ publish reproducible evidence, limitations, unsupported-feature manifest and rel
      SystemC/TLM versions, compiler/standard, host OS/arch, SoC preset, execution profile, CPU backend manifest,
      CPU memory mode, SMMU owner/profile, memory backing owner, enabled subsystems, unsupported features,
      known transaction bypasses, trace config, input image/firmware hashes, test command list, test results.
+     Also record: Phase 5.5 result, time-sync policy/evidence status, generic proxy/IRQ/control endpoint status,
+     device ownership table, address-map manifest version/hash, memory accessibility policy and D3 routing
+     decision/evidence.
    - Update `docs/architecture/limitations.md`, `docs/verification/final-report.md`,
      `docs/verification/requirements-to-tests.md` (complete spec §3–14 traceability), README, register maps and
      IP specs; update plan statuses.
@@ -90,6 +120,11 @@ tests/e2e/  (scripts/binaries for scenarios A–F)
 14. No fake-success stubs; unsupported operations return explicit errors; all test commands/exit codes/results
     captured; clean build and QEMU qtests pass.
 15. Release manifest complete and reproducible; exact QEMU/SystemC/GCC versions, commits and profile recorded.
+16. Phase 5.5 bootable slice passes with final build (real QEMU firmware MMIO/DMA/IRQ/CPU verification,
+    reset/cancellation, deterministic repeat) and is included in the test evidence.
+17. Validation includes time-sync evidence (no unsupported global-time claim), integration-contract tests
+    (proxy/IRQ/control/address-map drift/memory accessibility), single-owner DMA/SMMU/no-double-translation
+    and memory-backing checks, with any gated/test-only device explicitly labelled.
 
 ## Risks / TBDs
 

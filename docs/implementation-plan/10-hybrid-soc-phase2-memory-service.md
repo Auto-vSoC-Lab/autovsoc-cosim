@@ -18,6 +18,35 @@ QEMU-backed memory path. Internal addresses become 64-bit while legacy IP DMA re
 - New SystemC SRAM/memory regions must use actual free address ranges from Phase 1 `SocAddressMap` (not
   spec §7 proposal verbatim); overlapping QEMU regions (e.g. GPEX ECAM `0x4000_0000`) are rejected.
 
+## Review corrections (plan review 2026-12-31) — mandatory Phase 2 scope
+
+Plan review requires the memory model to be explicit about ownership/accessibility before adding targets
+(contract `20-hybrid-soc-integration-contracts.md` §3, §6):
+
+- **Memory accessibility matrix:** `docs/architecture/memory-ownership.md` reproduces and updates the matrix
+  fields (`storage_owner`, `cpu_access`, `dma_access`, `backend`, `security_policy`, `reset_policy`,
+  `mapping_owner`) for DRAM, Boot ROM, APP/Safety/SCP/SEC SRAMs, new SystemC System/Video/NPU/Display/Security/
+  SAIL/SCP SRAMs, hardware-local SRAM, TCM, and DMA-only/test-only regions. Every `SocAddressMap` region
+  carries these fields; `MemoryService` enforces `cpu_access`/`dma_access` policy and rejects access denied
+  with no side effect.
+- **No duplicate backing:** QEMU RAM/ROM remain the single authoritative storage for CPU-visible regions;
+  `QemuRamBackend` is an adapter/proxy over RemoteMemory dev20, never a second copy. `BootRomTarget` is
+  explicitly either (a) an adapter view over QEMU Boot ROM backing (no duplicate image; writes rejected) or
+  (b) a SystemC-only test target at a distinct free address clearly marked not CPU-visible. Duplicate region
+  backing is a startup validation error.
+- **CPU-visible vs hardware-local vs DMA-only:** CPU visibility for new SystemC SRAMs requires an explicit
+  QEMU memory proxy/mapping (coordinated QEMU change, not implemented here); by default new SystemC SRAMs are
+  hardware-local/DMA-only and CPU access returns explicit denied/unmapped. Hardware-local SRAM is reachable
+  only through owning IP registers/DMA or explicit later proxy window. TCM remains QEMU-owned (flat SRAM gap)
+  until a Phase 9 ownership decision; Phase 2 does not invent a SystemC TCM.
+- **DRAM size reconciliation:** QEMU `autovsoc-v1` default DRAM is 1 GiB; spec references 512 MiB. Manifest/config
+  must equal the actual QEMU RAM size used by the harness (explicit `-m`/manifest agreement); `QemuRamBackend`
+  validates range against the actual backend size and rejects beyond-end access (no silent wrap/truncation).
+- **Multi-chunk backend failure semantics:** real RemoteMemory chunking (4096 B) uses a bool API; a failed
+  chunk cannot report partial bytes inside that chunk. Tests must cover a cross-chunk transfer where an early
+  chunk succeeds and a later chunk fails: `bytes_completed` reflects only fully completed chunks, error is
+  explicit, no silent success, and the fabric layer later owns retry/abort policy. Document this limitation.
+
 ## Design
 
 - `MemoryTarget` interface: accepts read/write transaction with 64-bit address, attributes
@@ -52,6 +81,7 @@ include/memory/memory_service.h        src/memory/memory_service.cpp
 include/memory/legacy_memory_adapter.h
 tests/memory/test_memory.cpp
 docs/architecture/memory-service.md
+docs/architecture/memory-ownership.md     # accessibility/ownership matrix enforcement
 ```
 
 **Modify:** `include/infrastructure/soc_address_map.*` (region kind/owner metadata if needed),
@@ -77,6 +107,12 @@ devices keep QEMU backing), `Makefile` (sources + `test_memory` + .d), docs/veri
   from `SocAddressMap`; unmapped returns explicit error; permission/security deny.
 - Same target tests run against `SimpleMemory`, `SparseMemory`, `QemuRamBackend` adapter (mock backend in unit
   tests, real QEMU via qtests).
+- Accessibility matrix tests: CPU-visible QEMU regions route only to `QemuRamBackend`; new SystemC SRAMs
+  reject CPU access unless explicitly mapped (none by default); hardware-local/DMA-only regions deny CPU;
+  duplicate backing/contradictory policy rejected at startup; Boot ROM write rejected and no duplicate image;
+  DRAM beyond backend size rejected; TCM remains QEMU-owned.
+- Backend failure tests: mock 4 KiB-chunked backend where chunk N succeeds and N+1 fails — `bytes_completed`
+  counts only fully completed chunks, explicit error, no silent success; cross-chunk partial-progress trace.
 - QEMU backend integration: existing `video-systemc*`, `secure-systemc*`, `all-systemc` pass unchanged; 37/37.
 - Existing 5 standalone test binaries pass; legacy DMA 32-bit window behavior unchanged.
 

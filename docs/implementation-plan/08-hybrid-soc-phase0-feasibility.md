@@ -71,6 +71,34 @@ CPU/memory limitations honestly.
    - If a new QEMU-side smoke test is later required, track it as a separate QEMU-fork change with its own commit;
      do not edit QEMU as part of this cosim phase.
 
+## Review corrections (plan review 2026-12-31) — required before sign-off
+
+1. **QEMU ↔ SystemC integration contract feasibility** (`20-hybrid-soc-integration-contracts.md` §1):
+   prototype/validate manifest-driven generic proxy/device registration, device-ID allocation (reserved
+   1–6/20/90/500; new group IDs 100–199 etc.), MMIO aperture manifest, IRQ aggregator/new wires device, and
+   SystemC→QEMU CPU reset/release/power-control endpoint. Record whether each requires a coordinated QEMU-fork
+   patch and qtest; new SystemC IPs are not guest-accessible until proven/tested.
+2. **Simulation time synchronization prototype** (contract §5): measure QEMU `QEMU_CLOCK_VIRTUAL` vs SystemC
+   `sc_time` across blocking MMIO, DMA, IRQ and timed jobs; verify `RP_CMD_SYNC`/loosely-timed synchronizer
+   behavior (`hw/misc/autovsoc-rport.c`, `remote-port-tlm.cc`), drift/deadlock, timer/watchdog/IRQ ordering and
+   monotonic timestamps. Deliverable `docs/architecture/qemu-systemc-time-sync.md`; do not claim synchronized
+   CPU/SystemC global time before evidence.
+3. **Versioned address-map manifest + QEMU consistency check** (contract §6): `configs/soc_address_map.json`
+   (or generated header) with base/size/owner/access/policy and QEMU constant reference; automated drift test
+   against `include/hw/arm/autovsoc/autovsoc-v1.h` and legacy `DeviceMap`; reconcile DRAM capacity (QEMU
+   default 1 GiB vs spec 512 MiB) via explicit QEMU `-m`/manifest agreement.
+4. **Memory ownership/accessibility matrix** (contract §3): document storage owner, CPU path, SystemC DMA path,
+   backend, security/reset policy and mapping owner for DRAM, Boot ROM, APP/Safety/SCP/SEC SRAMs, new SystemC
+   SRAMs, TCM, hardware-local/DMA-only/test-only memory; avoid duplicate boot image/DRAM backing.
+5. **DMA/SMMU routing and double-translation gate** (contract §4): record legacy vs migrated/new paths, one
+   authoritative fabric/SMMU per path, QEMU master-ID mapping decision (master 0 pre-translated option vs new
+   route — validate with QEMU), page-table walker bypass path; record open decision D3 and require proof before
+   Phase 3/4 migration.
+6. **Deliverables additions:** updated ownership/memory/DMA diagrams in `docs/architecture/` and updated
+   Phase 1/2/3/4 references (`20-hybrid-soc-integration-contracts.md`).
+7. **Phase 5.5 gate:** plan and schedule the bootable vertical slice immediately after Phase 5
+   (`21-hybrid-soc-phase5.5-bootable-slice.md`); no Phase 6+ implementation starts before it passes.
+
 ## Acceptance gate
 
 - Rebuilt QEMU binary version matches source HEAD `2187f4bf45`; commands/output captured in the feasibility report.

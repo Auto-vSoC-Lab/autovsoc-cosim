@@ -29,6 +29,42 @@ Establish the composition root and validated static platform model without imple
 - **No vendor CPU claims**: ProcessorDomain descriptors carry exact QEMU TCG model names and documented gaps
   (A720AE/R52/M85 caveats, M85 PACBTI/caches, flat SRAM vs TCM).
 
+## Review corrections (plan review 2026-12-31) — mandatory Phase 1 scope
+
+Plan review requires Phase 1 to model the QEMU↔SystemC boundary explicitly rather than deferring all of it to
+later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
+
+- **Generic MMIO proxy/device-registration contract (manifest-driven):** add a config/manifest schema
+  (`configs/ip_manifest.json` or section in `configs/compact.json`) declaring SystemC device groups
+  `{device_name, group_id, remote_port_device_id, mmio_base, mmio_size, irq_sources[], reset_domain, master?}`
+  and the generic proxy descriptor consumed by QEMU's `autovsoc-rport` proxy registration. Phase 1 defines,
+  validates and dumps the contract; it does not add a new QEMU proxy/device implementation (that is a
+  coordinated QEMU-fork change, tracked in Phase 0/5.5).
+- **Device ID allocation namespace:** codify reserved legacy Remote-Port IDs (1–6, 20, 90, 500) in
+  `DeviceRegistry`/manifest; new SystemC device groups allocate from reserved ranges (e.g. IP proxy group
+  100–199, control 200–299, IRQ aggregator 300–399; final table in integration contract) with no collision,
+  and a JSON/header drift test against QEMU device IDs.
+- **IRQ aggregator / wire expansion contract:** Phase 1 models an IRQ source registry and an aggregator
+  mapping SystemC IRQ sources → legacy 8 wires or new manifest-defined wire groups; keeps 8-wire mapping
+  exact; new wires require QEMU endpoint/mapping coordination and are marked unavailable/dumped until proven
+  by qtest. No silent IRQ aliasing/drop.
+- **SystemC → QEMU CPU reset/release/power-control interface:** define a transport-neutral control client
+  interface (reset/release/hold/power-state request, correlation ID, response/error, timeout, no fake
+  success) and dump its enabled/disabled status. Backing QEMU endpoint does not exist yet; calls return
+  explicit `UNSUPPORTED` until a coordinated QEMU change implements and tests it. Legacy dev 90 reset remains
+  the only working reset path.
+- **Versioned address-map manifest + QEMU drift check:** `SocAddressMap` loads/validates
+  `configs/soc_address_map.json` with schema version and QEMU constant references; automated drift test
+  against QEMU `autovsoc-v1.h` constants and legacy `DeviceMap`; DRAM size in manifest must match current QEMU
+  RAM size (no silent 512 MiB vs 1 GiB mismatch; Phase 1 records actual value and rejects inconsistent
+  config, with explicit `-m`/manifest agreement in Phase 0/1 harness).
+- **Memory ownership/accessibility schema:** `SocAddressMap` region entries include the fields required by
+  the matrix in contract §3 (`storage_owner`, `cpu_access`, `dma_access`, `backend`, `security_policy`,
+  `reset_policy`, `mapping_owner`); validation rejects contradictory owner/access combinations (e.g.
+  CPU-visible SystemC SRAM with no QEMU mapping; duplicate DRAM/boot-ROM backing).
+- **No QEMU-visible claim for new SystemC devices** until generic proxy/IRQ/control contracts are implemented
+  and tested in QEMU fork (Phase 5.5 gate).
+
 ## Proposed design
 
 ### Configuration and presets
@@ -96,14 +132,20 @@ include/infrastructure/device_registry.h      src/infrastructure/device_registry
 include/infrastructure/clock_domain_registry.h src/infrastructure/clock_domain_registry.cpp
 include/infrastructure/power_domain_registry.h src/infrastructure/power_domain_registry.cpp
 include/infrastructure/irq_router.h           src/infrastructure/irq_router.cpp
+include/infrastructure/irq_aggregator.h       src/infrastructure/irq_aggregator.cpp
+include/infrastructure/proxy_manifest.h       src/infrastructure/proxy_manifest.cpp
+include/infrastructure/control_client.h       src/infrastructure/control_client.cpp
 include/infrastructure/soc_config_loader.h    src/infrastructure/soc_config_loader.cpp
 include/bridge/processor_domain.h             src/bridge/processor_domain.cpp
 include/platform/autovsoc_top.h               src/platform/autovsoc_top.cpp
+configs/soc_address_map.json
+configs/ip_manifest.json
 configs/compact.json
 configs/video_validation.json
 configs/fabric_stress.json
 configs/security_validation.json
 tests/platform/test_platform.cpp
+tests/platform/test_manifest_drift.cpp
 ```
 
 **Modified:**
@@ -136,6 +178,14 @@ README.md / docs/README.md / docs/architecture/*.md / docs/verification/requirem
 - ProcessorDomain: 4 domains with expected model/arch/backend/core counts; capability manifest includes TCG
   caveats; unsupported control returns explicit error (no fake execution).
 - AutoVSocTop: startup rejects invalid config; dump output stable; legacy `DeviceMap`/bridge wiring regression.
+- Integration contracts: manifest-driven proxy descriptors validate base/size/alignment/ID/IRQ-mapping and dump
+  deterministically; duplicate/reserved/colliding device IDs rejected; reserved legacy IDs 1–6/20/90/500 cannot
+  be reallocated; new group IDs validated unique. IRQ aggregator maps 8 legacy wires exactly and rejects/returns
+  unavailable for unproven new wires. Control client returns explicit `UNSUPPORTED` until QEMU endpoint exists.
+- Address-map/QEMU drift test: generated/curated JSON matches QEMU `autovsoc-v1.h` and legacy `DeviceMap`
+  constants, catches injected drift (e.g. changed base/size), and checks manifest DRAM size equals QEMU RAM
+  size; memory ownership schema rejects contradictory/duplicate backing and CPU-visible new SystemC regions
+  without a QEMU mapping.
 
 Existing gates: `make clean && make -j4`, 5 existing test binaries, QEMU 37/37 qtests (rebuilt QEMU from Phase 0).
 
@@ -143,6 +193,9 @@ Existing gates: `make clean && make -j4`, 5 existing test binaries, QEMU 37/37 q
 
 - Clean build; all existing and new tests pass; QEMU 37/37 pass; legacy ABI bases/IDs/wires unchanged.
 - Startup validation rejects every Appendix B invalid case; effective config deterministic/dumpable.
+- Integration-contract artifacts (device-ID namespace, proxy/IRQ/control manifest contracts, address-map
+  manifest + QEMU drift test, memory ownership/accessibility schema) implemented and tested; no new QEMU-visible
+  device claimed without a coordinated QEMU change.
 - Phase 0 docs updated with Phase 1 results/limitations; no Phase 2 memory/fabric/SMMU implementation started.
 - Stop after Phase 1 for architecture review; Phase 2 entry criteria: Phase 1 green, `qemu_direct` manifest
   recorded, Phase 0/1 docs accepted, decision on MemoryService/QemuRamBackend ownership.

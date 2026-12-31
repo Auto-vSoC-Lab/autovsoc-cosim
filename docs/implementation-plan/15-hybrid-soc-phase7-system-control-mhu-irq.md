@@ -21,6 +21,31 @@ sysctrl/mailbox/GIC state.
 - QEMU GIC remains owner for Phase 7; SystemC IRQ router drives QEMU IRQ inputs through an adapter; one GIC
   owner per CPU domain. SystemC GIC requires later validated interrupt injection and is not started here.
 
+## Review corrections (plan review 2026-12-31)
+
+- **Single owner for MHU/clock/reset/PLL/IRQ/timestamp:** Phase 7 is the sole SystemC owner of these
+  infrastructure blocks and their state/registries; Phase 9 (SAIL/SCP) and Phase 10 peripherals consume these
+  Phase 7 services and must not define duplicate clock/reset/PLL/MHU/timestamp/IRQ implementations. Phase 9
+  defines only SAIL/SCP-specific wrappers/endpoints and PVT/droop inputs; Phase 10 uses Phase 7 reset/clock/
+  timestamp and Phase 3 fabric. Record the single owner per block in the ownership matrix.
+- **QEMU-native owner decision:** QEMU currently owns sysctrl `0x1000_0000`, mailbox `0x1001_0000`, GICv3,
+  NVIC and generic timers. Phase 7 introduces SystemC infrastructure on free/test-only apertures first or behind
+  explicit owner selection; moving QEMU-owned windows/state requires a coordinated QEMU-fork patch + qtests.
+  No dual owner at the same address/state; QEMU GIC remains interrupt owner in Phase 7 and SystemC IRQ router
+  drives it through the approved aggregator.
+- **SystemC → QEMU CPU reset/release/power-control interface:** implement against the Phase 1 control-client
+  contract (`20-hybrid-soc-integration-contracts.md` §1.5) for reset assert/release, CPU hold/release, and
+  power-domain transitions. Until a coordinated QEMU endpoint exists and is qtest-proven, SystemC calls return
+  explicit `UNSUPPORTED` and legacy dev 90 reset remains the working path; never report fake CPU reset/power
+  success. When available, test CPU reset vector/release, reset during DMA/job, and power-off/on ordering
+  through real QEMU execution.
+- **Simulation time-sync policy:** global timestamp is one authoritative SystemC sim-time source; QEMU CPU
+  timers/architectural clocks remain QEMU-owned. Cross-boundary timestamp/IRQ/event ordering follows the Phase 0
+  `docs/architecture/qemu-systemc-time-sync.md` policy and measured `QEMU_CLOCK_VIRTUAL`/SystemC sync behavior;
+  no claim of synchronized global CPU/SystemC time until Phase 0 evidence, and no host wall-clock fallback.
+- **Phase 5.5 gate:** Phase 7 starts only after Phase 5.5; if Phase 5.5 needs reset/control/IRQ endpoints,
+  use the legacy paths and contract stubs, not unproven Phase 7 features.
+
 ## Scope
 
 - Clock domains: 9 domains (spec §9.1, MODEL DEFAULTS): app_clk, video_clk, npu_clk, disp_clk, safety_clk,
@@ -64,8 +89,9 @@ docs/architecture/system-control.md
 ```
 
 **Modify:** Phase 1 `soc_config`/registries, fabric/SMMU admission hooks for power/clock state, Phase 2/3/4
-top composition, `Makefile`, docs/traceability. Coordinate QEMU sysctrl/mailbox/GIC owner transition as separate
-QEMU-fork change when moving beyond QEMU-owned baseline.
+top composition, `Makefile`, docs/traceability. Bind reset/release/power control to the Phase 1
+`ControlClient` interface (explicit `UNSUPPORTED` until QEMU endpoint exists). Coordinate QEMU
+sysctrl/mailbox/GIC owner transition as separate QEMU-fork change when moving beyond QEMU-owned baseline.
 
 ## Tests
 
@@ -78,14 +104,23 @@ QEMU-fork change when moving beyond QEMU-owned baseline.
 - IRQ router: source→domain/vector mapping, level/edge, latch/W1C, legacy 8 wires unchanged; QEMU GIC receives
   expected interrupts (QEMU qtests).
 - System DMAC channels: transfer via fabric, abort/reset/partial completion, StreamID passed, error propagation.
-- Global timestamp monotonic/capture/compare; no host wall-clock dependency.
+- Global timestamp monotonic/capture/compare; no host wall-clock dependency; time-sync policy tests per
+  `docs/architecture/qemu-systemc-time-sync.md` (ordering/monotonicity; no synchronized global-time claim
+  without evidence).
+- Control client: reset/release/power calls return explicit `UNSUPPORTED` when QEMU endpoint absent; if endpoint
+  is implemented in a coordinated QEMU change, real-QEMU tests verify CPU reset/release/power ordering, and
+  no fake success is accepted.
+- Single-owner audit: no duplicate clock/reset/PLL/MHU/timestamp/IRQ implementation in Phase 9/10; ownership
+  matrix updated.
 
 ## Acceptance gate
 
 - Reset isolation, MHU round-trip, power-off admission, clock/PLL lock visibility, IRQ routing tests pass;
   legacy 5 binaries + QEMU 37/37 pass.
 - Exactly one owner per sysctrl/mailbox/GIC/IRQ state documented in ownership matrix; no duplicate state.
-- Phase 7 docs/traceability updated; Phase 8/9/10 entry criteria met.
+- Phase 7 docs/traceability updated (single-owner infrastructure table, control endpoint status, time-sync
+  policy); Phase 8/9/10 entry criteria met. Phase 9/10 plans reference Phase 7 as the only infrastructure
+  owner.
 
 ## Risks / TBDs
 

@@ -1,8 +1,16 @@
 # Hybrid SoC Phase 8 — NPU and Display/Media
 
-Status: planned (gated; not authorized until Phase 3/5/7 accepted)
-Depends on: Phase 3 fabric, Phase 5 DRAM timing, Phase 7 clock/power/reset/IRQ, Phase 2 MemoryService
+Status: planned (gated; not authorized until Phase 5.5 and Phase 3/5/7 accepted)
+Depends on: Phase 3 fabric, Phase 5 DRAM timing, Phase 5.5 gate, Phase 7 clock/power/reset/IRQ, Phase 2
+MemoryService
 Spec: spec §8.3, §8.5, §16 Phase 8, §14.4/14.6
+
+**Review corrections (plan review 2026-12-31):** new SystemC NPU/display devices use the Phase 1 manifest-driven
+proxy descriptor, device-ID allocation namespace, IRQ aggregator/wire contract and control-client interface
+(`20-hybrid-soc-integration-contracts.md` §1); clock/reset/power/IRQ/timestamp come from Phase 7 (single owner);
+no ad-hoc QEMU proxy placement or new IRQ wire without coordinated QEMU-fork patch + qtest; gated/test-only
+devices are not claimed QEMU-visible; DMA uses Phase 3 fabric/Phase 4 SMMU single-owner route with no double
+translation; Phase 5.5 must pass first.
 
 ## Goal
 

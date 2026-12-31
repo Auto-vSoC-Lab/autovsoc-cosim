@@ -7,6 +7,13 @@ Repository: `D:\Auto-vSoC-Lab\autovsoc-cosim`
 Baseline branch: `feature/ip-centric-ip-subsystems` @ `45704fca9535826d14c42fcc9ae25e5304a937b2`
 Previous milestone: IP-centric ISP/LDC/SIP refactor (merged via PR #1), implemented; completed plan files removed.
 
+**Revised architecture plan (2026-12-31 review corrections):** see
+`20-hybrid-soc-integration-contracts.md` for the generic QEMU↔SystemC integration contract, memory
+ownership/accessibility matrix, DMA/SMMU routing ownership, time-sync feasibility, address-map manifest,
+and revised dependency graph; see `21-hybrid-soc-phase5.5-bootable-slice.md` for the mandatory bootable
+vertical-slice gate after Phase 5. Phase 2+ implementation remains unauthorized until this revision is
+reviewed; only Phase 0/Phase 1 are authorized after acceptance.
+
 ## 1. Audit baseline
 
 | Item | Observed |
@@ -90,14 +97,15 @@ and treat new subsystem windows as future migrations.
 | 0 | Feasibility/architecture freeze, CPU matrix, boundary doc, QEMU rebuild/evidence | Audit complete; in-repo docs + rebuilt-QEMU evidence pending (`08-hybrid-soc-phase0-feasibility.md`) |
 | 1 | Platform skeleton: config schema/presets, address map, device/master/clock/reset/power/IRQ registries, ProcessorDomain, AutoVSocTop, validation/tests | Planned (`09-hybrid-soc-phase1-platform.md`) |
 | 2 | MemoryService, SparseMemory, QemuRamBackend, memory targets | Not authorized; gated on Phase 1 |
-| 3 | Shared DMA fabric (DmaInitiator/BurstSplitter/WRR/queue/timing) | Not authorized |
-| 4 | System MMU L1 + security firewall | Not authorized |
+| 3 | Shared DMA fabric (DmaInitiator/BurstSplitter/WRR/queue/timing) + ISP/LDC/SIP migration | Not authorized |
+| 4 | System MMU L1 + security firewall (MMU-L1 programming model/no double translation) | Not authorized |
 | 5 | DRAM controller/timing | Not authorized |
-| 6 | Core IP + CSI/camera integration | Not authorized |
-| 7 | Clock/reset/power controllers, MHU, IRQ router | Not authorized |
+| 5.5 | Bootable Hybrid SoC Vertical Slice (real QEMU firmware + SystemC MMIO/IRQ/DMA; must-pass gate) | Not authorized (`21-hybrid-soc-phase5.5-bootable-slice.md`) |
+| 6 | Camera pipeline (CSI/camera/deserializer/video SRAM) — ISP/LDC/SIP already migrated in Phase 3 | Not authorized |
+| 7 | System control infrastructure: clock/reset/power/MHU/IRQ/timestamp/system DMAC (single owner) | Not authorized |
 | 8 | NPU + display/media | Not authorized |
-| 9 | SAIL + SCP | Not authorized |
-| 10 | High-speed IO + remaining peripherals | Not authorized |
+| 9 | SAIL + SCP (uses Phase 7 MHU/clock/reset; SAIL CAN/Eth abstract peer) | Not authorized |
+| 10 | High-speed IO + remaining peripherals (CAN/Ethernet first, then PCIe/UFS; may overlap Phase 9) | Not authorized |
 | 11 | Full verification/performance | Not authorized |
 
 ## 6. Non-negotiable guardrails for all hybrid phases
@@ -123,12 +131,16 @@ and treat new subsystem windows as future migrations.
 - `11-hybrid-soc-phase3-dma-fabric.md` — Phase 3 shared DMA fabric, burst splitter, WRR, quotas, legacy adapter
 - `12-hybrid-soc-phase4-smmu-firewall.md` — Phase 4 System MMU L1 + security firewall + fault model
 - `13-hybrid-soc-phase5-dram-controller.md` — Phase 5 DRAM controller/timing/arbitration
-- `14-hybrid-soc-phase6-core-ip-camera.md` — Phase 6 ISP/LDC/SIP fabric migration + camera/CSI pipeline
+- `14-hybrid-soc-phase6-core-ip-camera.md` — Phase 6 camera/CSI pipeline + RAW12 boundary/proxy/owner gate
+  (ISP/LDC/SIP fabric migration completes in Phase 3)
 - `15-hybrid-soc-phase7-system-control-mhu-irq.md` — Phase 7 clock/reset/power/MHU/IRQ/timestamp/system DMAC
 - `16-hybrid-soc-phase8-npu-display.md` — Phase 8 NPU + GPU/DPU/Codec/DSC/eDP/SLC
 - `17-hybrid-soc-phase9-sail-scp.md` — Phase 9 SAIL DCLS/Safety Monitor + SCP MHU/power/clock/PVT
 - `18-hybrid-soc-phase10-hsio-peripherals.md` — Phase 10 PCIe/UFS/Ethernet/CAN/PTP + peripherals
 - `19-hybrid-soc-phase11-verification.md` — Phase 11 full verification, performance tuning, release manifest
+- `20-hybrid-soc-integration-contracts.md` — QEMU↔SystemC integration contract, memory/DMA/SMMU ownership,
+  time-sync feasibility, address-map manifest, revised dependency graph
+- `21-hybrid-soc-phase5.5-bootable-slice.md` — mandatory bootable hybrid vertical slice after Phase 5
 
 **Authorization state:** only Phase 0 documentation/evidence and Phase 1 platform skeleton are authorized now;
 Phase 2–11 plans are detailed roadmaps gated on prior phase acceptance and user review.

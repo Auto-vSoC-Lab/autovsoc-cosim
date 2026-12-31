@@ -71,6 +71,29 @@ Plan review requires the following before fabric is considered complete
   SystemC-fabric masters must never use legacy QEMU fabric/SMMU master routes 2/3 (no double arbitration or
   double translation); if QWP-4 is not validated, migration stays gated. QEMU-native masters remain
   QEMU-owned until coordinated owner transfer.
+- **Timing ownership (no double count):** each latency component has exactly one owner
+  (`20-hybrid-soc-integration-contracts.md` §4.4):
+  - DMA Fabric owns `T_ingress_ns`, `T_translation_ns` (including explicit `T_page_walk_ns`), `T_queue_wait_ns`,
+    `T_arbitration_ns`, and `T_fabric_transfer_ns` = **NoC/link** setup latency + link data-transfer time
+    (`setup_latency_ns + ceil(burst_bytes * 1e9 / fabric_link_bytes_per_second)`).
+  - Phase 5 DRAM Controller owns target-service time inside `T_target_service_ns`: ACT/PRE/RCD/RP, bank
+    scheduling/queue, row hit/conflict, read/write turnaround and **DRAM data burst transfer time** using the
+    DRAM interface bandwidth (separate from the fabric link bandwidth). `T_target_service_ns` appears once in
+    `T_request_ns`; the fabric must not add its own DRAM burst/latency term.
+  - `T_response_ns` is fabric response-path overhead only; Remote-Port transport delay is not separately
+    modeled and follows the Phase 0 `qemu-systemc-time-sync.md` policy.
+- **Stage-6 `PostTranslationPolicy` hook from the start:** Phase 3 declares/namedly wires a
+  `PostTranslationPolicy` hook at stage 6 (after stage-5 PA decode, before physical region/target splitting)
+  with default `ALLOW`; Phase 4 replaces its implementation with PA-region/target permissions. Tests observe
+  the hook position/order; no PA policy exists before PA decode.
+- **DMA quiesce/drain for mapping changes/reclamation:** `SMMU_INV_CMD` does not cancel or drain in-flight
+  transactions. Software must, for the affected master/stream: (1) stop issuing new DMA requests (disable
+  IP/stream or software quiesce), (2) wait until fabric per-master outstanding count is zero and all target
+  completions are observed (`DmaFabric` exposes quiesce/outstanding/drain status), (3) then write new
+  page-table/context records + `DSB SY`, (4) issue invalidation and poll completion, (5) re-enable/restart.
+  For buffer/mapping reclamation, never reuse/free memory until the same drain completes; invalidation alone
+  does not guarantee no in-flight access to the old PA. Tests cover in-flight old mapping completion, new
+  mapping only after drain+invalidation, and no write to reclaimed sentinel after drain.
 - **Migration completes in Phase 3:** ISP, LDC and SIP (HSM ABI) are all migrated to the common fabric/legacy
   adapter in this phase, preserving Functional behavior and golden/KAT vectors; remove their per-IP DMA
   `dma_delay()` when fabric owns DMA timing (no double count). Phase 6 therefore does not re-do this migration.
@@ -95,8 +118,10 @@ Plan review requires the following before fabric is considered complete
   `T_request_ns = T_ingress_ns + T_translation_ns + T_queue_wait_ns + T_arbitration_ns + T_fabric_transfer_ns
   + T_target_service_ns + T_response_ns`, where `T_translation_ns` includes explicit
   `T_page_walk_ns` on TLB miss (zero on TLB hit) and
-  `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)`.
-  `burst_bytes` is bytes, `bytes_per_second` is bytes/s, `setup_latency_ns` is ns; result is integer ns.
+  `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / fabric_link_bytes_per_second)`.
+  `burst_bytes` is bytes, `fabric_link_bytes_per_second` is NoC/link bytes/s (not DRAM bandwidth),
+  `setup_latency_ns` is ns; result is integer ns. `T_target_service_ns` is owned once by the selected target
+  (for DRAM the Phase 5 controller's ACT/PRE/scheduling/DRAM-burst time); fabric does not add DRAM burst time.
 - Ordering: `DEVICE_STRICT` per-master order; ordered writes to same target preserve order; partial multi-burst
   writes report completed bytes/bursts, no rollback; atomics/exclusives unsupported (explicit error).
 - Profiles: Functional keeps zero modeled time and validates address/security, may bypass arbitration; Timed
@@ -113,6 +138,7 @@ include/interconnect/dma_payload.h        # refcounted/owned transaction payload
 include/interconnect/dma_initiator.h
 include/interconnect/burst_splitter.h     src/interconnect/burst_splitter.cpp
 include/interconnect/address_decoder.h    src/interconnect/address_decoder.cpp
+include/interconnect/post_translation_policy.h  # stage-6 hook, default ALLOW
 include/interconnect/arbitration_policy.h src/interconnect/arbitration_policy.cpp
 include/interconnect/soc_fabric.h         src/interconnect/soc_fabric.cpp
 include/interconnect/dma_fabric.h         src/interconnect/dma_fabric.cpp
@@ -132,13 +158,14 @@ adapter works and QWP-4 pre-translated route passes: `ips/isp`, `ips/ldc`, `ips/
 1. Define transaction attributes/extension + `DmaPayloadHandle` with exact lifetime contract; unit test
    clone/copy, enqueue→release, shared split slices, validation.
 2. Implement canonical stage order hooks (stages 2 firewall default ALLOW, stages 3/4 SMMU default BYPASS
-   4 KiB identity), AddressDecoder (stage 5), physical region/target segmenter (stage 6), BurstSplitter
-   (stage 7) over `SocAddressMap`.
+   4 KiB identity, **stage-6 `PostTranslationPolicy` hook default ALLOW**), AddressDecoder (stage 5),
+   physical region/target segmenter (stage 6), BurstSplitter (stage 7) over `SocAddressMap`.
 3. Implement per-master ingress/validation (stage 1), per-target queues/WRR/age boost/backpressure
-   (stage 8), explicit ordering/partial/error semantics.
+   (stage 8), explicit ordering/partial/error semantics, and per-master outstanding/quiesce/drain status API.
 4. Implement `FabricTimingConfig` with explicit `_ns` units (including formula
-   `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)` and
-   `T_page_walk_ns` slot), queue/service accounting; trace/counters (bytes/bursts/wait/starvation).
+   `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / fabric_link_bytes_per_second)` and
+   `T_page_walk_ns` slot), queue/service accounting with single-owned `T_target_service_ns`; trace/counters
+   (bytes/bursts/wait/starvation).
 5. Record decision D3 and QWP-4 status (separate QEMU work package; option A source proof/qtest or option B
    QWP code+qtest) before migration; document path/owner table in `dma-routing-ownership.md`.
 6. Implement `LegacyDmaChannelAdapter`; keep ISP/LDC/SIP Functional behavior byte-identical.
@@ -155,9 +182,16 @@ adapter works and QWP-4 pre-translated route passes: `ips/isp`, `ips/ldc`, `ips/
 - Overlap detection before elaboration; range-overflow safe rejection.
 - Burst splitting larger than burst max; 4 KiB boundary split; region/target boundary split; beat/burst count
   correctness; no burst crosses a page/region/target.
-- Timing units test: formula with known burst_bytes/bytes_per_second/setup_latency_ns equals integer ns
-  (e.g. 256 B at 8 GB/s + 10 ns = 10 + ceil(32 ns)=42 ns); all terms `_ns`; `T_page_walk_ns` zero on TLB
-  hit and counted once on miss; no double count with per-IP timing.
+- Timing units/ownership tests: formula with known `burst_bytes`/`fabric_link_bytes_per_second`/
+  `setup_latency_ns` equals integer ns (e.g. 256 B at 8 GB/s link + 10 ns = 10 + ceil(32 ns)=42 ns); all
+  terms `_ns`; `T_page_walk_ns` zero on TLB hit and counted once on miss; DRAM target's ACT/PRE/row/burst
+  time appears only in `T_target_service_ns` (mock target returns service time; verify request total counts it
+  once and fabric transfer uses link bandwidth, not DRAM bandwidth); no double count with per-IP timing.
+- Stage-6 hook test: `PostTranslationPolicy` invoked after stage-5 decode and before region/target split;
+  default ALLOW; denying hook (mock PA-region policy) returns `PA_REGION_DENIED` with no target side effect.
+- Quiesce/drain tests: per-master outstanding/quiesce status reaches zero after all completions; in-flight
+  request with old mapping completes old target; reclamation sentinel shows no writes after drain; drain used
+  before mapping change/reuse; invalidation alone does not cancel in-flight.
 - Payload lifetime: enqueue then release caller handle; cancellation/reset with queued requests; no dangling
   pointer/double free; TLM extension clone/copy preserves request/generation identity.
 - Error/partial/ordering: target fails on burst N (completed bytes/bursts exact, later bursts not issued);
@@ -176,7 +210,11 @@ adapter works and QWP-4 pre-translated route passes: `ips/isp`, `ips/ldc`, `ips/
 - ISP/LDC/SIP use common fabric in timed mode; three synthetic masters contend deterministically.
 - Functional profile behavior unchanged; no per-IP DMA delay counted alongside fabric delay.
 - Canonical 9-stage pipeline order matches `20-hybrid-soc-integration-contracts.md` §4.2–4.3 and is tested;
-  stage-2 firewall and stages-3/4 SMMU hooks are correctly placed for Phase 4 replacement.
+  stage-2 firewall, stages-3/4 SMMU and stage-6 `PostTranslationPolicy` hooks are correctly placed for
+  Phase 4 replacement; quiesce/drain status API tested.
+- Timing ownership is single-owner: fabric link/setup/queue/WRR terms vs Phase 5 DRAM target-service term
+  (ACT/PRE/scheduling/DRAM burst) tested with a mock DRAM target; no double count; Remote-Port transport
+  delay follows Phase 0 policy.
 - Decision D3 / QWP-4 (pre-translated route) recorded with QEMU source/qtest evidence before migration;
   migrated ISP/LDC/SIP path never re-enters QEMU fabric/SMMU master 2/3; path/owner table matches actual
   transactions.

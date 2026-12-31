@@ -81,13 +81,24 @@ CPU/memory limitations honestly.
    boundary, repository, dependencies, expected QEMU code changes and required qtests (QWP-1..4 in contract
    §1.7); it does **not** edit QEMU source or implement endpoints. New SystemC IPs remain not guest-accessible
    until the relevant QWP patch + qtest passes.
-2. **Simulation time synchronization prototype** (contract §5): measure QEMU `QEMU_CLOCK_VIRTUAL` vs SystemC
-   `sc_time` using the existing bridge/`RP_CMD_SYNC` and cosim-side logging/harness only (no QEMU source
-   edits); across blocking MMIO, DMA, IRQ and timed jobs, verify `RP_CMD_SYNC`/loosely-timed synchronizer
-   behavior (`hw/misc/autovsoc-rport.c`, `remote-port-tlm.cc`), drift/deadlock, timer/watchdog/IRQ ordering and
-   monotonic timestamps. Deliverable `docs/architecture/qemu-systemc-time-sync.md`; do not claim synchronized
-   CPU/SystemC global time before evidence. If QEMU-side instrumentation would be required, it is tracked as a
-   separate QWP, not a Phase 0 source edit.
+2. **Simulation time synchronization prototype — measurable acceptance criteria** (contract §5): measure
+   QEMU `QEMU_CLOCK_VIRTUAL` vs SystemC `sc_time` using the existing bridge/`RP_CMD_SYNC` and cosim-side
+   logging/harness only (no QEMU source edits); verify `RP_CMD_SYNC`/loosely-timed synchronizer behavior
+   (`hw/misc/autovsoc-rport.c`, `remote-port-tlm.cc`). Deliverable
+   `docs/architecture/qemu-systemc-time-sync.md` must record evidence for all criteria:
+
+   | Property | Required evidence |
+   |---|---|
+   | Causality | An event that happens before another is never observed after its dependent event; log transaction ordering across MMIO/IRQ/DMA. |
+   | Monotonicity | Each domain's timestamps never go backwards; global timestamp monotonic. |
+   | Deadlock | No hang when QEMU waits on SystemC and SystemC waits on QEMU; stress blocking MMIO/DMA/IRQ and idle gaps. |
+   | IRQ ordering | IP status/result is visible before the CPU observes the IRQ; handler clear/W1C ordering verified. |
+   | Timed job progress | After MMIO START returns `BUSY`, the SystemC `SC_THREAD` worker keeps progressing (`wait(sc_time)` → DMA/completion → IRQ) **while QEMU TCG continues executing guest instructions/polling**. Explicitly test the sequence: QEMU MMIO START → SystemC `b_transport()` returns BUSY → QEMU resumes/polls → SystemC SC_THREAD wakes/completes DMA → IRQ delivered to QEMU CPU. If the execution model cannot provide this concurrency, record the limitation and treat async timed jobs as blocked/fail Phase 0 gate. |
+   | Repeatability | Same input and schedule produce identical functional results and deterministic ordering (timestamps may be measured but functional outcome/digest identical). |
+
+   This async-worker progress check is a foundation for asynchronous DMA/timed behavior, not merely timestamp
+   comparison. Do not claim synchronized CPU/SystemC global time before evidence; any QEMU-side instrumentation
+   would be a separate QWP, not a Phase 0 source edit.
 3. **Versioned address-map manifest + QEMU consistency check** (contract §6): `configs/soc_address_map.json`
    is the single manifest; `tools/socmap_gen.py` generates both the SystemC header and QEMU fork header
    `autovsoc-v1-map.h` (QEMU header committed by QWP-1); CI drift test regenerates/diffs both and checks QEMU
@@ -120,8 +131,11 @@ CPU/memory limitations honestly.
 - No cosim source edits in Phase 0; docs committed separately from Phase 1 code. **Zero QEMU source edits** in
   Phase 0/1: contract §1.7 QWP (separate QEMU repository, code changes, qtests, gates) is documented and
   deferred to its own work package; guest-visible features remain gated on the corresponding QWP pass.
-- Time-sync prototype uses existing QEMU/bridge and cosim harness only; address-map manifest method and
-  versioned schema/baseline are frozen (`configs/soc_address_map.json` → `tools/socmap_gen.py` headers).
+- Time-sync prototype uses existing QEMU/bridge and cosim harness only; `qemu-systemc-time-sync.md` records
+  evidence for causality, monotonicity, deadlock freedom, IRQ status-before-IRQ ordering, timed-job progress
+  while QEMU guest continues (including the MMIO START→BUSY→SC_THREAD→DMA→IRQ sequence), and repeatability; no
+  global-time/coherency claim beyond evidence. Address-map manifest method and versioned schema/baseline are
+  frozen (`configs/soc_address_map.json` → `tools/socmap_gen.py` headers).
 
 ## Risks / TBDs to carry forward
 

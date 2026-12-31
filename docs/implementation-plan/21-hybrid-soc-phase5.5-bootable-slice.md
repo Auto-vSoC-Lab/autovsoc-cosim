@@ -66,6 +66,18 @@ QEMU APP CPU (2x cortex-a720ae) executing real AArch64 bare-metal guest firmware
   approved **QWP-4** pre-translated/direct QEMU route (no double QEMU fabric/SMMU arbitration/translation);
   pipeline order is exactly `20-hybrid-soc-integration-contracts.md` §4.2–4.3. **QWP-1 is mandatory** for the
   SMMU guest MMIO window; QWP-2/QWP-3 are not required unless their specific optional features are exercised.
+- **CPU–DMA cache visibility test + mode record (P1):** Phase 5.5 runs in manifest-declared `simulation` mode by
+  default (buffers use QEMU backend memory semantics); test sequence is guest CPU writes source/descriptor
+  buffer → guest triggers DMA → SystemC DMA reads and verifies payload/digest → SystemC DMA writes destination
+  → guest CPU reads/verifies output. If a `hardware_oriented` scenario is run, guest uses non-cacheable
+  mappings or explicit cache clean/invalidate operations before/after DMA; run manifest/report records mode
+  and exactly which cache-maintenance operations were modeled vs skipped. A pass proves visibility under the
+  selected model semantics only, **never** hardware cache coherency.
+- **Async timed worker progress/time-sync test:** guest starts a timed DMA/job via MMIO and receives `BUSY`;
+  QEMU guest continues executing/polling while SystemC `SC_THREAD` worker wakes from `wait(sc_time)`/DMA and
+  raises completion IRQ; guest observes completion/IRQ only after status/result is visible. Run manifest
+  records evidence for causality/monotonicity/no-deadlock/IRQ-ordering/timed-progress/repeatability
+  (`20-hybrid-soc-integration-contracts.md` §5); failure treats async timed jobs as blocked.
 - QEMU guest RAM is QEMU-backed (`QemuRamBackend`); CPU direct RAM bypass is explicitly reported in the
   effective config/run manifest (`qemu_direct`), not hidden.
 - IRQ path: SystemC IP completion/error reaches the intended QEMU CPU through the approved IRQ route; legacy
@@ -78,7 +90,8 @@ QEMU APP CPU (2x cortex-a720ae) executing real AArch64 bare-metal guest firmware
   never reported as hardware power removal/retention; SystemC power-domain state remains separately owned and
   is not required by this slice.
 - Run manifest records: QEMU commit/binary version (including exact QWP commits enabled), SystemC/GCC
-  version, manifest/schema version, profile, CPU memory mode (`qemu_direct`), enabled SLICE devices, QWP
+  version, manifest/schema version, profile, CPU memory mode (`qemu_direct`), cache visibility mode and
+  cache-maintenance ops modeled/skipped, time-sync policy/acceptance evidence, enabled SLICE devices, QWP
   gates passed, known bypasses, test commands/results.
 
 ## Acceptance tests
@@ -91,7 +104,8 @@ QEMU APP CPU (2x cortex-a720ae) executing real AArch64 bare-metal guest firmware
 3. Guest MMIO width tests (QWP-1): guest performs aligned 32-bit LOW/HIGH pair accesses and native 64-bit
    loads/stores to the SMMU generic group; verifies little-endian values, LOW-write staging/HIGH-commit
    atomicity for `SMMU_INV_CMD`, coherent LOW-read/HIGH-snapshot reads, and explicit error for unaligned or
-   8/16-bit accesses where the guest/fault path supports observing it; legacy 32-bit IP ABI still works.
+   8/16-bit accesses where the guest/fault path supports observing it; two APP CPUs may interleave requester
+   IDs/pairs without mixing, and HIGH-without-LOW returns `INCOMPLETE_PAIR`; legacy 32-bit IP ABI still works.
 4. SMMU programming sequence + invalidation: guest writes context/page-table memory, executes `DSB SY`, issues
    `SMMU_INV_CMD` (LOW→HIGH/64-bit), polls `SMMU_INV_STATUS` to completion, verifies forced error path
    (invalid opcode/unknown stream/range wrap) leaves mappings untouched, then modifies a mapping and verifies
@@ -112,8 +126,14 @@ QEMU APP CPU (2x cortex-a720ae) executing real AArch64 bare-metal guest firmware
 9. Reset/cancellation: legacy dev 90 (or QWP-3 only if SystemC CPU execution/reset actions are used) reset
    during active job yields `RESET_CANCELLED`/no stale completion/IRQ; committed bytes remain per policy;
    guest/QEMU continues running; no HALT/RESET result is reported as power removal.
-10. Run twice (repeatability): identical guest golden output and deterministic config/manifest; full legacy 5
-   test binaries and QEMU 37/37 still pass.
+10. Cache visibility: guest CPU writes source/descriptor buffer; SystemC DMA reads/checks payload/digest;
+    DMA writes destination; guest CPU reads/verifies; manifest records `simulation`/`hardware_oriented` mode
+    and cache-maintenance operations modeled vs skipped; report explicitly states no hardware coherency proof.
+11. Async timed/worker progress: guest triggers timed job, observes BUSY, continues polling/executing; SystemC
+    worker progresses to completion/IRQ; status-before-IRQ ordering and no deadlock confirmed; evidence
+    recorded per doc 20 §5.
+12. Run twice (repeatability): identical guest golden output and deterministic config/manifest; full legacy 5
+    test binaries and QEMU 37/37 still pass.
 
 ## Files / deliverables
 
@@ -136,6 +156,9 @@ cosim); `docs/architecture/limitations.md`, `docs/verification/requirements-to-t
   bytes/golden digest; host harness only boots/collects results.
 - Guest 32-bit LOW/HIGH and 64-bit MMIO access tests pass through QWP-1; SMMU mandatory programming sequence
   (write records → DSB SY → INV_CMD → poll INV_STATUS → DMA) and stale-TLB/invalidation error tests pass.
+- CPU–DMA cache visibility test passes in declared mode (default `simulation`), with cache-maintenance
+  operations modeled/skipped recorded and no hardware coherency claim; async worker progress/time-sync
+  evidence (causality/monotonicity/no-deadlock/IRQ-ordering/repeatability) recorded and passing.
 - Integrated non-identity SMMU translation test passes (IOVA != PA, expected PA output + sentinel) and
   SMMU fault/no-side-effect test passes (explicit fault/error, sentinel unchanged, no stale IRQ/completion).
 - Required QWP gates: **QWP-1 passed** (SMMU guest MMIO window), **QWP-4 passed** (pre-translated DMA);

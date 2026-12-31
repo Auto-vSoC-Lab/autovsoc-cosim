@@ -36,7 +36,7 @@ later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
 
 - **Generic MMIO proxy/device-registration contract (manifest-driven):** add a config/manifest schema
   (`configs/ip_manifest.json`) declaring SystemC device groups
-  `{group_id, name, remote_port_device_id, region_id, owner, irq_aggregator_id, reset_domain, qtest_group}`
+  `{group_id, name, rp_device_id, region_id, owner, irq_aggregator_id, reset_domain, qtest_group}`
   and the generic proxy descriptor consumed by QEMU's `autovsoc-rport` proxy registration. **`region_id`
   references `configs/soc_address_map.json`; `ip_manifest.json` must not contain `mmio_base`/`mmio_size` or
   any duplicate numeric aperture fields** (schema/generator rejects them). Phase 1 defines, validates and dumps
@@ -45,15 +45,18 @@ later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
   implicit change. Phase 1 makes **no QEMU source edits**.
 - **MMIO access-width contract (P0-1):** new SystemC groups use explicit **32-bit LOW/HIGH register pairs**
   per doc 20 §1.1.1: aligned 32-bit transport (legacy bridge's 4-byte-only behavior unchanged), guest-visible
-  64-bit accesses handled by QWP-1 splitting into two aligned 32-bit Remote-Port transactions LOW→HIGH;
-  little-endian, partial writes update only addressed half, side-effect/command registers commit atomically on
-  HIGH write, LOW read latches HIGH snapshot; 8/16-bit or unaligned accesses explicit error. Phase 1 validates
-  manifests/proxy descriptors declare 32-bit-pair-compatible registers and adds proxy-mock contract tests for
-  32-bit and 64-bit guest accesses; actual QEMU guest access is verified by QWP-1 qtest (Phase 5.5).
+  64-bit accesses handled by QWP-1 splitting into two aligned 32-bit Remote-Port transactions LOW→HIGH with
+  requester_id; little-endian, ordinary writes update addressed half, commit-on-HIGH registers commit
+  atomically on HIGH write, LOW read latches per-requester HIGH snapshot; 8/16-bit or unaligned accesses
+  explicit error. Multi-CPU staging/snapshot is per `(requester_id, register)`; incomplete pairs are discarded
+  with no side effect on next access/other register, and HIGH without matching LOW is explicit
+  `INCOMPLETE_PAIR` error (no cross-requester mix). Phase 1 validates manifests/proxy descriptors declare
+  requester_id/access-width capability and adds proxy-mock contract tests for 32-bit, 64-bit guest,
+  multi-requester interleaving and incomplete-pair cases; real QEMU guest access is verified by QWP-1 qtest.
 - **Device ID allocation namespace:** codify reserved legacy Remote-Port IDs (1–6, 20, 90, 500) in
-  `DeviceRegistry`/manifest; new SystemC device groups allocate from reserved ranges (e.g. IP proxy group
-  100–199, control 200–299, IRQ aggregator 300–399; final table in integration contract) with no collision,
-  and a JSON/header drift test against QEMU device IDs.
+  `DeviceRegistry`/manifest; new SystemC device groups allocate from fixed ranges: 100–199 IP proxy groups,
+  200–299 control endpoints, 300–399 IRQ wire/aggregator devices, 400–499 reserved; no collision, and a
+  JSON/header drift test against QEMU device IDs.
 - **IRQ aggregator / wire expansion contract:** Phase 1 models an IRQ source registry and an aggregator
   mapping SystemC IRQ sources → legacy 8 wires or new manifest-defined wire groups; keeps 8-wire mapping
   exact; new guest-deliverable wires require **QWP-2** (QEMU generic wires device + mapping qtest) and are
@@ -77,7 +80,10 @@ later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
   recorded QWP commit; no hard-coded developer filesystem paths in scripts), compares QEMU `autovsoc-v1.h`
   baseline constants and legacy `DeviceMap`, rejects schema/version drift, unresolved region IDs, and duplicate
   `mmio_base`/`mmio_size` in `ip_manifest.json`. DRAM size in manifest must match actual QEMU RAM size (no
-  silent 512 MiB vs 1 GiB mismatch; explicit `-m`/manifest agreement).
+  silent 512 MiB vs 1 GiB mismatch; explicit `-m`/manifest agreement). Manifest region metadata records the
+  backend address capability/limit; QEMU-backed regions/DMA apertures exceeding the current `<4 GiB`
+  `RemoteMemory` capability are rejected or explicitly flagged (no silent truncation; 64-bit internal
+  address model does not imply >4 GiB backend support).
 - **Memory ownership/accessibility schema:** `SocAddressMap` region entries include the fields required by
   the matrix in contract §3 (`storage_owner`, `cpu_access`, `dma_access`, `backend`, `security_policy`,
   `reset_policy`, `mapping_owner`); validation rejects contradictory owner/access combinations (e.g.
@@ -209,8 +215,10 @@ README.md / docs/README.md / docs/architecture/*.md / docs/verification/requirem
   IDs validated unique.
 - MMIO access-width contract tests (P0-1): proxy-mock/register-bank tests verify aligned 32-bit LOW/HIGH pair
   semantics (LOW write stages, HIGH commits side-effect once, little-endian, LOW read latches HIGH snapshot),
-  guest 64-bit access split into two 32-bit LOW→HIGH transactions, 8/16-bit/unaligned rejection; legacy 4-byte
-  ABI tests unchanged. Real QEMU guest 32/64-bit access verification is QWP-1 qtest (Phase 5.5).
+  guest 64-bit access split into two 32-bit LOW→HIGH transactions, 8/16-bit/unaligned rejection, per-requester
+  staging/snapshot isolation with interleaved requester IDs, incomplete LOW discarded with no side effect,
+  HIGH-without-LOW `INCOMPLETE_PAIR` error; legacy 4-byte ABI tests unchanged. Real QEMU guest 32/64-bit
+  access verification is QWP-1 qtest (Phase 5.5).
 - IRQ aggregator maps 8 legacy wires exactly and rejects/returns unavailable for unproven new wires; polling
   path (no new wires/QWP-2) is valid. Control client returns explicit `UNSUPPORTED` until QWP-3; tests verify
   QEMU `HALT`/`RESET` results are never labeled as power removal/retention and `POWER_STATE_REQUEST` stays in

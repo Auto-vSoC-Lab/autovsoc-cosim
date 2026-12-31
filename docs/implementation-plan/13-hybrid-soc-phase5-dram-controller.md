@@ -26,6 +26,30 @@ controller/timing model, while honestly documenting that QEMU CPU traffic bypass
   14 ns, row-active minimum 32 ns, write recovery 12 ns, 8 GiB/s modeled, queue depth 16.
 - No cycle accuracy/PHY/analog claims; optional LLC/SLC only after CPU traffic visibility is proven.
 
+## Timing ownership (supplemental architecture-hardening decision)
+
+Each latency component has exactly one owner; no double counting between Phase 3 fabric and Phase 5 DRAM
+controller (`20-hybrid-soc-integration-contracts.md` §4.4):
+
+| Timing component | Owner | Notes |
+|---|---|---|
+| Fabric setup + NoC/link transfer (`T_fabric_transfer_ns`) | Phase 3 DMA Fabric | Uses `fabric_link_bytes_per_second` (NoC/link bandwidth), not DRAM bandwidth. |
+| Queue wait / WRR / arbitration | Phase 3 DMA Fabric | `T_queue_wait_ns`, `T_arbitration_ns`; DRAM controller's internal bank queue/service time is part of target service, not fabric queue wait. |
+| DRAM ACT/PRE/RCD/RP | Phase 5 DRAM Controller | Inside `T_target_service_ns`; returned once to fabric. |
+| DRAM bank scheduling / queue | Phase 5 DRAM Controller | Per-bank/channel bounded queue + deterministic scheduler. |
+| DRAM read/write data burst transfer | Phase 5 DRAM Controller | Uses DRAM interface bandwidth (128-bit bus/modeled 8 GiB/s default); distinct from fabric link transfer; counted once. |
+| Remote-Port transport delay | Not separately modeled (Phase 0 policy) | Follows `docs/architecture/qemu-systemc-time-sync.md`; no hidden extra term in fabric or DRAM. |
+
+The DRAM controller wraps the `MemoryTarget` (e.g. `QemuRamBackend`) and returns its `T_target_service_ns`
+to the fabric; the fabric's request total includes that service time once and does not add a second DRAM
+burst/bandwidth term.
+
+**Backend address-width constraint:** DRAM controller internal transactions are 64-bit/40-bit PA capable, but
+the QEMU-backed `QemuRamBackend` currently supports only addresses `< 4 GiB` (RemoteMemory 32-bit limit).
+Any DRAM-backed region above 4 GiB or DMA crossing 4 GiB is rejected by Phase 2 backend with explicit
+`ADDRESS_ERROR`; supporting >4 GiB QEMU RAM requires a separately proven backend/transport extension. DRAM
+controller config validation must reject/flag such a backend range rather than silently truncating.
+
 ## Model
 
 - Address mapping: channel/bank/row/column from configurable address bits; per-bank/channel queues.
@@ -66,6 +90,12 @@ autovsoc_top.cpp`, fabric target routing hook for DRAM/QEMU-backed target, `Make
 ## Tests (mandatory memory matrix)
 
 - Same request sequence with row-hit vs row-conflict produces expected deterministic timing difference.
+- Timing-ownership test: mock target returns known `T_target_service_ns`; fabric request total includes DRAM
+  ACT/PRE/row/burst service time exactly once, while `T_fabric_transfer_ns` uses link bandwidth only (change
+  DRAM bandwidth and link bandwidth separately; verify only the owning term changes); no double count.
+- Address-width boundary test: DRAM target with QemuRamBackend rejects PA >= 4 GiB / crossing 4 GiB with
+  explicit `ADDRESS_ERROR` before target side effect (no truncation); SystemC-internal DRAM test target if
+  configured with higher range follows bounded 64-bit behavior separately.
 - Write→read turnaround and write recovery modeled; data bytes identical across Functional/Timed profiles.
 - Concurrent banks progress independently; conflicting masters/queue saturation increase wait or return
   `QUEUE_FULL` per policy.
@@ -77,6 +107,8 @@ autovsoc_top.cpp`, fabric target routing hook for DRAM/QEMU-backed target, `Make
 
 - Deterministic row hit vs conflict timing; bank contention/independence; queue bound/backpressure; same data
   in all profiles; CPU bypass label recorded.
+- Single-owner timing verified against Phase 3 fabric (no fabric+DRAM double burst count); Remote-Port
+  transport delay policy documented per Phase 0; 4 GiB QemuRamBackend limit enforced explicitly.
 - Phase 5 docs/traceability updated; Phase 6/7/8/10 entry criteria met (fabric + memory + timing services).
 
 ## Risks / TBDs

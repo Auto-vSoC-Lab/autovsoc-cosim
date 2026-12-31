@@ -47,6 +47,43 @@ Plan review requires the memory model to be explicit about ownership/accessibili
   chunk succeeds and a later chunk fails: `bytes_completed` reflects only fully completed chunks, error is
   explicit, no silent success, and the fabric layer later owns retry/abort policy. Document this limitation.
 
+## Supplementary hardening (architecture-hardening review) — mandatory Phase 2 scope
+
+1. **Address width vs backend capability (P1):**
+   - Internal `MemoryTarget`/fabric/SMMU transaction interfaces remain **64-bit address** and model supports
+     40-bit IOVA/PA; this is an address-model width, **not** a guarantee that a backend can reach 4 GiB+.
+   - Current `RemoteMemory::xfer()` rejects addresses > `2^32-1` and transfers crossing the 4 GiB boundary.
+     `QemuRamBackend` therefore validates every request against the actual backend capability **before any
+     side effect**: `address + length` must not overflow and must remain within `[0, 4 GiB)` (and within the
+     configured QEMU RAM region/backend size). Use subtraction-based range checks; no truncation/modulo of
+     high address bits. Violations return explicit `ADDRESS_ERROR` (mapped consistently to `DmaError`), before
+     any chunk is issued; no partial bytes for a rejected out-of-range request.
+   - QEMU DRAM default `0x8000_0000` + 1 GiB fits below 4 GiB; that is a current configuration coincidence,
+     not 40-bit backend support. Reaching QEMU RAM at/above 4 GiB or DMA crossing 4 GiB requires a separately
+     proven backend/transport extension (new QWP/feature with tests); until then such addresses are rejected.
+   - `MemoryService`/config validation must reject or explicitly flag a QEMU-backed DMA region whose configured
+     range exceeds the backend's 4 GiB capability; SystemC targets (SparseMemory/SRAM) may still use 64-bit
+     addresses up to their bounded size (tested internally, clearly marked not QEMU-backed).
+2. **CPU–DMA cache visibility contract (P1):**
+   - `qemu_direct` makes no hardware cache-coherency claim. `DSB SY` orders visibility of CPU writes in the
+     QEMU memory model but is **not** a cache clean/invalidate operation on real hardware; QEMU TCG does not
+     model all hardware cache behavior. A passing visibility test must not be reported as proof of hardware
+     cache coherency.
+   - Two explicit modes are defined in `20-hybrid-soc-integration-contracts.md` §3.1:
+     - **Simulation mode:** buffers/descriptors use the memory semantics provided by the QEMU backend; tests
+       verify guest CPU writes are visible to SystemC DMA and DMA writes are visible to guest CPU reads.
+     - **Hardware-oriented mode:** software must use non-cacheable mappings or explicit cache clean/invalidate
+       operations before/after DMA for CPU–DMA shared buffers; the model records which cache-maintenance
+       operations are modeled vs skipped.
+   - Required visibility test sequence: (1) guest writes source/descriptor buffer, (2) guest triggers DMA,
+     (3) DMA reads source and checks payload digest, (4) DMA writes destination, (5) guest reads/verifies
+     output, (6) run manifest/report records cache-maintenance operations modeled/skipped and the profile
+     mode. No coherency claim beyond the selected mode.
+3. **Target-service timing ownership:** `MemoryService`/targets expose service time as a single
+   `T_target_service_ns` value; timing inside a DRAM target (ACT/PRE/row-hit/read-write burst) is owned by the
+   Phase 5 DRAM controller and must not be counted again by the Phase 3 fabric link-transfer term. See
+   `20-hybrid-soc-integration-contracts.md` §4.4 and docs 11/13.
+
 ## Design
 
 - `MemoryTarget` interface: accepts read/write transaction with 64-bit address, attributes
@@ -59,8 +96,10 @@ Plan review requires the memory model to be explicit about ownership/accessibili
 - `SramTarget` / shared/local SRAM helpers: bounded size, optional owner/access policy; deterministic reset
   behavior (SRAM clearing follows reset-domain policy; DRAM bytes preserved).
 - `QemuRamBackend`: `MemoryTarget` adapter around existing `RemoteMemory`/`MasterSecureMemory` preserving
-  master_id routing 0/2/3 and 4096-byte chunking; range/null checks reused/subtraction-safe; per-chunk delay
-  is not modeled here (fabric owns timing later); byte accounting counts completed chunks.
+  master_id routing 0/2/3 and 4096-byte chunking; range/null checks reused/subtraction-safe and additionally
+  enforce the 4 GiB `RemoteMemory` backend limit/actual backend size before side effects (`ADDRESS_ERROR`,
+  no truncation); per-chunk delay is not modeled here (fabric owns link timing, Phase 5 DRAM controller owns
+  DRAM burst timing); byte accounting counts completed chunks.
 - `MemoryService`: selects backing by resolved region/profile (`QemuRamBackend` for QEMU-backed DRAM/RAM,
   SystemC targets for new regions); routes via `SocAddressMap`; returns defined unmapped/range/permission
   errors and trace events; no implicit fallback from a SystemC target to QEMU RAM.
@@ -111,6 +150,14 @@ devices keep QEMU backing), `Makefile` (sources + `test_memory` + .d), docs/veri
   reject CPU access unless explicitly mapped (none by default); hardware-local/DMA-only regions deny CPU;
   duplicate backing/contradictory policy rejected at startup; Boot ROM write rejected and no duplicate image;
   DRAM beyond backend size rejected; TCM remains QEMU-owned.
+- Address-width/backend-capability tests: 64-bit internal target accepts >4 GiB for SparseMemory/SRAM within
+  bounds; `QemuRamBackend` rejects address > `2^32-1`, transfer crossing 4 GiB, address+length overflow, and
+  beyond configured QEMU RAM size with explicit `ADDRESS_ERROR` before any chunk/side effect (no truncation,
+  no partial bytes); `MemoryService`/config rejects or flags QEMU-backed DMA region >4 GiB; default
+  0x8000_0000+1 GiB works.
+- Cache-visibility mode tests: Simulation mode guest-CPU write → SystemC DMA read payload/digest and DMA write
+  → guest-CPU read/verify; Hardware-oriented mode records required non-cacheable/cache-maintenance operations
+  as modeled or skipped (report fields); test explicitly does not claim hardware cache coherency.
 - Backend failure tests: mock 4 KiB-chunked backend where chunk N succeeds and N+1 fails — `bytes_completed`
   counts only fully completed chunks, explicit error, no silent success; cross-chunk partial-progress trace.
 - QEMU backend integration: existing `video-systemc*`, `secure-systemc*`, `all-systemc` pass unchanged; 37/37.
@@ -120,6 +167,11 @@ devices keep QEMU backing), `Makefile` (sources + `test_memory` + .d), docs/veri
 
 - `test_memory` passes; all legacy standalone tests and QEMU qtests pass.
 - Range/unmapped/RO/permission behavior pass; same functional tests across memory backends.
+- 64-bit internal interfaces vs 32-bit/4 GiB `RemoteMemory` backend capability tested: >4 GiB on
+  QemuRamBackend returns explicit `ADDRESS_ERROR` with no truncation/side effect; SystemC-only targets test
+  64-bit internally.
+- CPU–DMA cache visibility modes documented/tested (Simulation vs Hardware-oriented); no hardware coherency
+  claim; cache-maintenance operations modeled/skipped recorded.
 - No CPU fabric claim; CPU RAM remains `qemu_direct` and documented.
 - Phase 2 docs and traceability updated; Phase 3 entry: MemoryService + fabric interfaces ready.
 

@@ -52,24 +52,41 @@ there is no implicit bridge-wide 64-bit extension and no change to legacy 32-bit
   must preserve reserved bits (write-ignored/zero on read or explicit error per register map). Registers
   explicitly marked **commit-on-HIGH** (e.g. `SMMU_INV_CMD`): LOW write stages the low half (no side effect),
   HIGH write atomically commits `{staged LOW, HIGH}` and triggers the side effect once; a single 64-bit guest
-  store naturally performs LOW then HIGH. Software using two 32-bit writes must use **LOW then HIGH** order; a
-  lone HIGH write commits with the current LOW shadow (documented per register), and writing HIGH while a
-  command is busy returns the register's explicit busy/error status.
+  store naturally performs LOW then HIGH. Software using two 32-bit writes must use **LOW then HIGH** order.
+- **Multi-CPU concurrency and incomplete pairs:** staging/snapshot state is **per `(requester_id, register)`**
+  where `requester_id` is an opaque QWP-1-provided token identifying the originating QEMU vCPU/CPU domain (or
+  a stable per-requester transaction token); legacy paths default to requester 0. State is never shared
+  across different requesters, so CPU A's LOW write cannot combine with CPU B's HIGH write.
+  - QWP-1 serializes a single guest 64-bit access's two 32-bit transactions (same requester, no interleaving
+    by that requester) and forwards the same `requester_id` on both; SystemC locks each register access
+    atomically. Different CPUs' accesses may interleave, but each commits only its own staged pair; last
+    commit wins on the same register.
+  - An incomplete pair is handled deterministically per requester: a pending LOW stage remains valid only
+    until that requester's next register access; an access to a different register or a new LOW write to the
+    same register discards the old pending LOW with **no side effect**. A HIGH write to a commit-on-HIGH
+    register without a matching pending LOW from the same requester is an explicit incomplete-pair error
+    (e.g. `SMMU_INV_STATUS.ERROR_CODE=INCOMPLETE_PAIR`) with no side effect; it does not consume another
+    requester's pending pair. A lone HIGH never silently commits a stale LOW shadow.
+  - Tests cover two requester IDs interleaving LOW/HIGH, incomplete LOW without HIGH, HIGH without LOW,
+    pending pair discarded on another register access, and per-requester snapshot isolation.
 - **Partial 32-bit reads:** an aligned 32-bit read of LOW returns the current low half and latches the current
-  HIGH half into a per-register snapshot; the following HIGH read returns the latched snapshot. A 64-bit guest
-  load (split LOW then HIGH) therefore returns a coherent snapshot; unrelated register accesses do not disturb
-  this snapshot contract.
+  HIGH half into a per-`(requester_id, register)` snapshot; the following HIGH read returns the latched
+  snapshot. A 64-bit guest load (split LOW then HIGH) therefore returns a coherent snapshot; another
+  requester's reads cannot overwrite or tear this snapshot. A lone HIGH read without a preceding LOW read
+  returns the current HIGH half (not a coherent pair) as documented per register.
 - **QEMU proxy compatibility:** QWP-1 `autovsoc-rport-proxy` must expose/accept aligned 32-bit and 64-bit
-  accesses with the above split/ordering/error behavior; it must reject 8/16-bit or unaligned guest accesses
-  explicitly and must not change the legacy dev 1–6 proxy behavior. Tests must cover 32-bit LOW/HIGH sequences
-  and native 64-bit guest loads/stores (including commit-on-HIGH side effects and snapshot reads).
+  accesses with the above split/ordering/error/requester_id behavior; it must reject 8/16-bit or unaligned
+  guest accesses explicitly and must not change the legacy dev 1–6 proxy behavior. Tests must cover 32-bit
+  LOW/HIGH sequences, native 64-bit guest loads/stores, multi-requester interleaving and incomplete pairs
+  (including commit-on-HIGH side effects and snapshot reads).
 
 ### 1.2 Remote-Port device ID allocation
 
 - Reserved forever: 1–6 legacy proxies, 20 memory, 90 control, 500 legacy IRQ wires.
-- New SystemC device/group IDs allocated from a contiguous manifest range, e.g. 100–199 (group proxies),
-  200–299 (control/IRQ aggregators), 300–399 reserved; allocation is manifest-controlled, unique, and never
-  reused for a different device. No dynamic IDs at runtime.
+- New SystemC device/group IDs allocated from fixed manifest ranges: **100–199** new IP proxy groups,
+  **200–299** control endpoint devices (e.g. QWP-3 device 201), **300–399** IRQ wire/aggregator devices
+  (e.g. QWP-2 generic wires device 300), **400–499** reserved. Allocation is manifest-controlled, unique, and never
+  reused for a different device; no dynamic IDs at runtime.
 - Device ID is separate from QEMU `master_id` and StreamID; never reuse a device ID as a master ID.
 
 ### 1.3 MMIO aperture mapping
@@ -95,7 +112,7 @@ there is no implicit bridge-wide 64-bit extension and no change to legacy 32-bit
 - New IPs use an `IrqRouter`/`IrqAggregator` source registry (source_id, target domain, vector, level/edge,
   latch/W1C, reset, security routing) — not ad-hoc wires.
 - Proposed QEMU contract: add a **new generic wires device instance** (manifest-allocated device ID, e.g.
-  200-range; 32 lines default, manifest-configurable up to hard cap) whose lines QEMU machine maps to AP GIC
+  300-range; 32 lines default, manifest-configurable up to hard cap) whose lines QEMU machine maps to AP GIC
   SPIs / Safety GIC SPIs / SCP/Security NVIC inputs per manifest entry. SystemC `IrqRouter` drives aggregated
   per-IP sources onto those lines; each IP retains its own MMIO IRQ status/enable/W1C for cause identification.
 - If QEMU wire expansion is not approved, new IPs remain MMIO-pollable/test-only; do not claim guest IRQ
@@ -158,8 +175,8 @@ qtests. This resolves the previous Phase 0/QEMU source-change contradiction.
 
 | QWP | Expected QEMU-side code changes | Required qtest evidence (separate per QWP) | Gate: when it must pass |
 |---|---|---|---|
-| **QWP-1 Generic manifest-driven MMIO proxy groups** | Make `autovsoc-rport-proxy` configurable (`dev-id`, `addr-base`, `size`) and register QEMU machine regions/groups from the generated address-map/ip-manifest header (`hw/arm/autovsoc-v1.c`, `hw/arm/autovsoc/*.c`, `hw/misc/autovsoc-rport-proxy.c`, headers under `include/hw/arm/autovsoc/`). No per-IP QEMU class. Implement the §1.1.1 32-bit LOW/HIGH + 64-bit guest split behavior (aligned 32/64, little-endian, reject 8/16-bit/unaligned, legacy dev 1–6 unchanged). | Generic group only: boot machine + read ID/version, 32-bit and 64-bit guest MMIO reads/writes (split LOW→HIGH, commit/snapshot), unaligned/8-bit rejection, reset, invalid/error path, region collision rejection, legacy qtests unchanged. Do not include IRQ-wire or CPU-control tests here. | Before **any new SystemC device group** (manifest group ID) is claimed guest-visible — including **mandatory for the SMMU guest MMIO window in Phase 5.5**. Legacy dev 1–6 remain usable without QWP-1. |
-| **QWP-2 Generic IRQ wires / aggregator expansion** | Add manifest-allocated generic wires device (e.g. ID 200-range, 32 lines default, hard cap) and machine mapping of its lines to AP GIC SPIs / Safety GIC SPIs / SCP+Security NVIC inputs. | IRQ-only tests: route matrix per domain, line status/W1C/reset, out-of-range/duplicate line rejection, legacy dev 500 8-wire qtests unchanged. Do not include proxy/control tests here. | **Mandatory only when guest-deliverable new IRQ wires beyond legacy dev 500 lines 0..7 are used** (e.g. new IP IRQ route); otherwise the IP/fault status may be polled and QWP-2 is not required. |
+| **QWP-1 Generic manifest-driven MMIO proxy groups** | Make `autovsoc-rport-proxy` configurable (`dev-id`, `addr-base`, `size`) and register QEMU machine regions/groups from the generated address-map/ip-manifest header (`hw/arm/autovsoc-v1.c`, `hw/arm/autovsoc/*.c`, `hw/misc/autovsoc-rport-proxy.c`, headers under `include/hw/arm/autovsoc/`). No per-IP QEMU class. Implement the §1.1.1 32-bit LOW/HIGH + 64-bit guest split behavior with `requester_id` propagation (aligned 32/64, little-endian, reject 8/16-bit/unaligned, legacy dev 1–6 unchanged). | Generic group only: boot machine + read ID/version, 32-bit and 64-bit guest MMIO reads/writes (split LOW→HIGH, commit/snapshot), two requester IDs interleaving/incomplete-pair test, unaligned/8-bit rejection, reset, invalid/error path, region collision rejection, legacy qtests unchanged. Do not include IRQ-wire or CPU-control tests here. | Before **any new SystemC device group** (manifest group ID) is claimed guest-visible — including **mandatory for the SMMU guest MMIO window in Phase 5.5**. Legacy dev 1–6 remain usable without QWP-1. |
+| **QWP-2 Generic IRQ wires / aggregator expansion** | Add manifest-allocated generic wires device (e.g. ID 300-range, 32 lines default, hard cap) and machine mapping of its lines to AP GIC SPIs / Safety GIC SPIs / SCP+Security NVIC inputs. | IRQ-only tests: route matrix per domain, line status/W1C/reset, out-of-range/duplicate line rejection, legacy dev 500 8-wire qtests unchanged. Do not include proxy/control tests here. | **Mandatory only when guest-deliverable new IRQ wires beyond legacy dev 500 lines 0..7 are used** (e.g. new IP IRQ route); otherwise the IP/fault status may be polled and QWP-2 is not required. |
 | **QWP-3 SystemC→QEMU CPU execution-state / reset control endpoint** | Add control device/reply handler for domain-scoped execution/reset actions `RESET_ASSERT`, `RESET_RELEASE`, `HALT`, `STOP`, `DEBUG_SNAPSHOT`; validate domain/action/legal transition; invoke QEMU CPU/reset APIs; explicit error for unsupported actions. **No `POWER_STATE_REQUEST`, no power-domain authority, no power API calls**; SystemC power domains are owned by Phase 7 `PowerDomainRegistry`/`PowerController` and HALT/RESET must not report hardware power removal. | Control-only tests: RESET assert/release + CPU reset vector/restart, HALT/STOP behavior, illegal domain/transition errors, unsupported action error, legacy dev 90 unchanged; verify status/results distinguish execution state and never report power removal/retention. Do not include proxy/IRQ tests here. | **Mandatory only for SystemC-controlled QEMU CPU reset/release/halt/stop operations**; legacy dev 90 reset remains supported and QWP-3 is not required if the slice uses only legacy reset and no CPU control. Phase 1/SystemC returns `UNSUPPORTED` until QWP-3 passes. |
 | **QWP-4 Pre-translated/direct DMA route (decision D3)** | Validate/implement the approved route for SystemC fabric/SMMU masters to QEMU RAM: either prove `master_id=0` direct to `address_space_memory` or add a manifest master route; ensure no QEMU DMA-fabric arbitration or QEMU SMMU translation occurs for this route. | DMA-route tests: SystemC DMA through QemuRamBackend/RemoteMemory dev20 reaches QEMU guest RAM with expected bytes; QEMU DMA fabric/SMMU counters/StreamID show no double translation/arbitration; error-path test. Keep separate from proxy/IRQ/control qtests. | **Mandatory for Phase 5.5 and Phase 3 migration** before migrated ISP/LDC/SIP or any SystemC fabric/SMMU master commits to QEMU RAM. Option A requires QEMU source proof (source inspection may suffice if no code change is needed) and a qtest; option B requires a QEMU code change + qtest. |
 
@@ -224,7 +241,7 @@ distinct classes; not every SRAM must be CPU-visible.
 
 | Region (current/planned) | Storage owner | CPU access (qemu_direct) | SystemC DMA access | Backend / policy | Reset / retention | Mapping owner |
 |---|---|---|---|---|---|---|
-| DRAM `0x8000_0000` (QEMU default 1 GiB) | QEMU RAM | Direct QEMU TCG | `QemuRamBackend`/RemoteMemory dev20; master route per §4 | Non-coherent; security per stream/firewall | Preserve bytes on reset; controller state resets | QEMU machine + manifest; config must equal actual RAM size (serialized via `-m` or manifest; no silent 512 MiB vs 1 GiB mismatch) |
+| DRAM `0x8000_0000` (QEMU default 1 GiB) | QEMU RAM | Direct QEMU TCG | `QemuRamBackend`/RemoteMemory dev20; master route per §4; backend limit `<4 GiB` (32-bit RemoteMemory) | Non-coherent; security per stream/firewall; >4 GiB unsupported unless backend extension | Preserve bytes on reset; controller state resets | QEMU machine + manifest; config must equal actual RAM size (serialized via `-m` or manifest; no silent 512 MiB vs 1 GiB mismatch) |
 | Boot ROM `0x0000_0000` 512 KiB | QEMU ROM (authoritative image) | Direct QEMU | Read via QemuRamBackend policy; no duplicate image | Read-only/executable | Persistent | QEMU machine + manifest; `BootRomTarget` is only an adapter view over the same backing (or SystemC-only test target with distinct address, clearly labelled) |
 | APP SRAM `0x0100_0000` 4 MiB | QEMU RAM | Direct QEMU (domain view) | QemuRamBackend if permitted | Domain/security policy | Per APP reset policy | QEMU machine + manifest |
 | Safety SRAM `0x0200_0000` 2 MiB | QEMU RAM | Direct QEMU (safety view) | QemuRamBackend if permitted | Safety isolation | Per SAIL reset | QEMU machine + manifest |
@@ -239,6 +256,31 @@ Rules: Boot ROM has one authoritative image (no independent second copy); DRAM h
 (`QemuRamBackend` is a view, not a copy); every CPU-visible SystemC region needs an explicit mapping/bridge
 contract and QEMU test before claiming guest visibility; `MemoryService` returns defined `UNMAPPED`/`DENIED`
 for non-CPU-visible accesses.
+
+**Address width vs backend capability:** 64-bit internal interfaces and 40-bit IOVA/PA are the SoC model's
+address width, not a backend guarantee. Current `RemoteMemory::xfer()` accepts only addresses `< 2^32` and
+does not cross 4 GiB; `QemuRamBackend` enforces that capability (and actual QEMU RAM region bounds) before
+side effects, returning explicit `ADDRESS_ERROR` with no truncation/partial access. QEMU RAM above 4 GiB or
+DMA crossing 4 GiB requires a separately proven backend/transport extension; the default `0x8000_0000` + 1 GiB
+configuration is safe only because it lies below 4 GiB. SystemC-only targets may use 64-bit addresses within
+their bounded sizes.
+
+### 3.1 CPU–DMA cache visibility contract
+
+`qemu_direct` makes **no hardware cache-coherency claim**. `DSB SY` only orders visibility in the QEMU memory
+model; it is not a cache clean/invalidate on real hardware, and QEMU TCG does not model all hardware cache
+behavior. Two explicit modes are mandatory in configuration/manifest and test reports:
+
+| Mode | Contract |
+|---|---|
+| `simulation` | CPU–DMA shared buffers use the memory semantics supported by the QEMU backend; tests verify guest CPU writes are visible to SystemC DMA reads and DMA writes are visible to guest CPU reads. No cache-maintenance instruction is required or claimed as hardware cache control. |
+| `hardware_oriented` | Software must use non-cacheable mappings or explicit cache clean/invalidate operations before/after DMA for shared buffers; the report records which cache-maintenance operations are modeled (QEMU TCG/guest effects) or skipped/assumed by the software contract. Model must not claim these were simulated as hardware cache operations unless separately modeled/tested. |
+
+Required visibility test sequence (Phase 5.5 and verification): (1) guest CPU writes source/descriptor buffer,
+(2) guest CPU triggers DMA, (3) SystemC DMA reads source and checks payload/digest, (4) SystemC DMA writes
+destination, (5) guest CPU reads and verifies output, (6) run manifest/report records mode and which
+cache-maintenance operations were modeled vs skipped. A passing Phase 5.5 test demonstrates visibility under
+the selected simulation/model semantics, **not** hardware cache coherency.
 
 ## 4. DMA routing and SMMU ownership diagrams
 
@@ -282,10 +324,11 @@ SystemC IP (DmaInitiator)
 ```
 
 Phase 3 installs fixed hook points: stage 2 default `ALLOW`, stages 3–4 default `BYPASS` (identity mapping, one
-4 KiB segment at a time), stage 6 PA-policy hook default `ALLOW` (split still runs), and stage 9 target policy
-in the MemoryService target. Phase 4 replaces stages 2–4 and the stage-6 PA policy hook with real firewall/SMMU
-logic without reordering. No PA-based policy may run before the PA exists (stages 1–4 use IOVA/master/context
-attributes only); no second translation/arbitration may be inserted between stage 9 and memory.
+4 KiB segment at a time), stage-6 **`PostTranslationPolicy`** hook default `ALLOW` (split still runs), and
+stage 9 target policy in the MemoryService target. Phase 4 replaces stages 2–4 and the stage-6
+`PostTranslationPolicy` hook with real firewall/SMMU logic without reordering. No PA-based policy may run
+before the PA exists (stages 1–4 use IOVA/master/context attributes only); no second translation/arbitration
+may be inserted between stage 9 and memory.
 
 Legacy path (before migration; no SystemC fabric/SMMU):
 
@@ -311,10 +354,10 @@ CPU direct memory (`qemu_direct`): `QEMU CPU TCG -> QEMU MemoryRegion (machine->
 |---:|---|---|---|
 | 1 | Master identity and request validation | `DmaFabric` ingress + `DmaMasterRegistry` (Phase 3; attributes from Phase 1) | Known 16-bit `stream_id` and `logical_master_id`, legal command/length/alignment, 64-bit overflow-safe address range, payload handle valid; unknown master/malformed request/unsupported width → explicit error, no side effect. |
 | 2 | Pre-translation firewall validation | `Firewall` pre-check (Phase 4; Phase 3 hook default ALLOW) | **Pre-translation only (IOVA/attributes, no PA):** master identity, StreamID, security state, privilege level, access type (read/write; execute/atomic unsupported) and configured allowed IOVA range policy. Denial → explicit fault (`IOVA_RANGE_DENIED`/`PERMISSION_DENIED`), no target side effect. |
-| 3 | IOVA segmentation at 4 KiB boundaries | `SystemMmu` translation front-end (Phase 4; Phase 3 BYPASS hook segments at 4 KiB/register boundaries) | Split request into segments contained in one 4 KiB IOVA page before any descriptor lookup; each segment translated/permission-checked independently. |
+| 3 | IOVA segmentation at 4 KiB boundaries | `SystemMmu` translation front-end (Phase 4; Phase 3 BYPASS hook segments at 4 KiB page boundaries) | Split request into segments contained in one 4 KiB IOVA page before any descriptor lookup; each segment translated/permission-checked independently. |
 | 4 | SMMU translation and per-segment permissions | `SystemMmu` + `PageTableWalker`/TLB (Phase 4) | Per-segment BLOCK/BYPASS/TRANSLATE/ABORT outcome, descriptor/context permission/security validation, TLB/generation checks, fault record; walker uses dedicated direct path below. |
 | 5 | Physical address decode | `DmaFabric` `AddressDecoder` over `SocAddressMap` (Phase 3) | Mapped region/target decode on each translated PA segment; unmapped/out-of-range → explicit address fault, no target side effect; no pre-translation policy uses the decoded PA. |
-| 6 | Post-translation region/target policy + boundary splitting | Phase 4 `Firewall` PA-region policy (Phase 3 hook default ALLOW) + `DmaFabric` segmenter (Phase 3) | **Only after PA exists:** validate PA against physical region/target permission policy (read/write/security/domain/owner), then split before any `SocAddressMap` region or target boundary so no segment/burst crosses regions/targets/permissions; adjacent segments may route to different targets. Denial → explicit fault (`PA_REGION_DENIED`), no target side effect. |
+| 6 | Post-translation region/target policy (`PostTranslationPolicy`) + boundary splitting | Phase 4 `Firewall` `PostTranslationPolicy` implementation (Phase 3 hook default ALLOW) + `DmaFabric` segmenter (Phase 3) | **Only after PA exists:** validate PA against physical region/target permission policy (read/write/security/domain/owner), then split before any `SocAddressMap` region or target boundary so no segment/burst crosses regions/targets/permissions; adjacent segments may route to different targets. Denial → explicit fault (`PA_REGION_DENIED`), no target side effect. |
 | 7 | Burst/beat splitting | `DmaFabric` `BurstSplitter` (Phase 3) | Split by max burst (default 256 B), beat (16 B), max 16 beats; never cross a 4 KiB or region/target boundary already split in stages 3/6. |
 | 8 | Per-target queue and arbitration | `DmaFabric` queues + WRR/age policy + timing accounting (Phase 3) | Bounded per-master/target queues; backpressure/`QUEUE_FULL`; deterministic WRR; `DEVICE_STRICT` ordering; no duplicate per-IP DMA timing once migrated. |
 | 9 | Target memory service + target-level policy | `MemoryService` target (`QemuRamBackend`, `SparseMemory`/SRAM, DRAM controller front-end) (Phase 2/5) | Target-level memory-specific access policy (range/RO/read-only/write policy/backend/security attributes) enforced in the selected target; partial multi-chunk progress accounting; target errors explicit; no implicit fallback to QEMU RAM. |
@@ -328,6 +371,21 @@ CPU direct memory (`qemu_direct`): `QEMU CPU TCG -> QEMU MemoryRegion (machine->
   StreamTable index, `SMMU_INV_CMD.stream_id` bits[31:16], fault record/`SMMU_FAULT_STREAM` bits[15:0], and
   `DmaMasterRegistry`; StreamTable size max 64 KiB/64 B = 1024 records, so configured StreamIDs are
   `0..(STRTAB_BYTES/64 - 1)` and any other 16-bit value returns `UNMAPPED_STREAM` (never aliases/truncates).
+
+**DMA quiesce/drain for mapping change/reclamation (mandatory):** `SMMU_INV_CMD` does not cancel or drain
+in-flight transactions. For the affected master/stream, software must: (1) stop issuing new DMA requests;
+(2) wait until fabric per-master outstanding count is zero and all target completions are observed
+(`DmaFabric` exposes quiesce/outstanding/drain status); (3) write new page-table/context records and `DSB SY`;
+(4) issue invalidation and poll `INV_STATUS`; (5) re-enable/restart. Never reuse/free a buffer/mapping until
+the same drain completes; invalidation alone does not prevent in-flight accesses using the old PA. Tests
+cover old-mapping in-flight completion, new mapping only after drain+invalidation, and sentinel unchanged
+after reclaim/drain.
+
+**SMMU fault snapshot policy:** first-fault is sticky; simultaneous faults from multiple masters cannot tear
+the fault registers. Reading `SMMU_FAULT_STATUS` or `SMMU_FAULT_INFO` LOW latches a coherent snapshot of
+`FAULT_INFO`/`FAULT_IOVA`/`FAULT_PA`/`FAULT_STREAM`; later faults increment overflow/late count without
+overwriting the latched first fault; W1C clears the latch/snapshot and enables the next fault. Exact fields
+are normative in doc 12.
 
 **Page-table walker dedicated direct access path (Phase 4):**
 
@@ -353,6 +411,21 @@ CPU direct memory (`qemu_direct`): `QEMU CPU TCG -> QEMU MemoryRegion (machine->
   3-level walk, concrete permission/reserved bits and custom context/MMIO registers. It is a reduced
   non-ARM-SMMUv3 model; no ARM SMMUv3 compliance is claimed.
 
+### 4.4 Timing ownership (single owner per latency component)
+
+| Timing component | Owner | Rules |
+|---|---|---|
+| Fabric setup/link transfer (`T_fabric_transfer_ns`) | Phase 3 DMA Fabric | NoC/link setup + `ceil(burst_bytes * 1e9 / fabric_link_bytes_per_second)`; link bandwidth is not DRAM bandwidth. |
+| Queue wait / WRR / arbitration (`T_queue_wait_ns`, `T_arbitration_ns`) | Phase 3 DMA Fabric | Bounded queues and deterministic WRR; not DRAM bank queue time. |
+| DRAM ACT/PRE/RCD/RP | Phase 5 DRAM Controller | Inside `T_target_service_ns`, returned once to fabric. |
+| DRAM bank scheduling / queue | Phase 5 DRAM Controller | Per-bank/channel bounded scheduling; target service time. |
+| DRAM read/write data burst transfer | Phase 5 DRAM Controller | Uses DRAM interface bandwidth (128-bit/modeled 8 GiB/s default), distinct from fabric link transfer; counted once. |
+| Remote-Port transport delay | Not separately modeled | Follows Phase 0 `qemu-systemc-time-sync.md` policy; no hidden extra term in fabric/DRAM. |
+
+Each component has exactly one owner; fabric link transfer and DRAM data burst are distinct links and both
+may be counted once each, but neither may include the other's bandwidth/latency term. `T_target_service_ns`
+appears once in `T_request_ns`.
+
 ## 5. Simulation time synchronization feasibility (Phase 0 extension)
 
 Evidence found: QEMU Remote-Port stamps packets with `qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - clk_base` and
@@ -371,6 +444,24 @@ Phase 0 must add a time-sync prototype/report:
    alignment. Do not claim synchronized SoC-global time before evidence exists.
 5. Deliverable: `docs/architecture/qemu-systemc-time-sync.md` with measurements, limits and recommended sync
    mode; Phase 7 global timestamp/PTP/watchdog use this policy.
+
+**Measurable time-sync acceptance criteria (must be recorded in the Phase 0 report):**
+
+| Property | Required evidence |
+|---|---|
+| Causality | An event that happens before another is never observed after its dependent event; cross-MMIO/IRQ/DMA transaction ordering logged. |
+| Monotonicity | Each domain's timestamps never go backwards; global timestamp monotonic. |
+| Deadlock | No hang when QEMU waits on SystemC and SystemC waits on QEMU; stress blocking MMIO/DMA/IRQ and idle gaps. |
+| IRQ ordering | IP status/result is visible before the CPU observes the IRQ; W1C/ack ordering verified. |
+| Timed job progress | After MMIO START returns `BUSY`, SystemC `SC_THREAD` worker continues progressing while QEMU TCG keeps executing guest instructions/polling. |
+| Repeatability | Same inputs/schedule produce identical functional results and deterministic ordering. |
+
+**Mandatory async worker progress scenario:** explicitly test
+`QEMU TCG MMIO START → SystemC b_transport() sets BUSY=1 and returns → QEMU resumes guest execution/polling →
+SystemC SC_THREAD wakes after wait(sc_time)/DMA → completion → IRQ to QEMU CPU`.
+Report must state whether the actual execution model allows SystemC worker progress while QEMU runs guest
+code. If it does not (e.g. blocking scheduling/loosely-timed lock prevents progress), record the limitation and
+treat asynchronous timed jobs as blocked/failing Phase 0 acceptance rather than assuming concurrency.
 
 ## 6. Address-map consistency manifest
 
@@ -417,6 +508,10 @@ No build consumes a separate hand-maintained table.
   machine RAM size (default 1 GiB, or explicitly `-m 512M` in QEMU launch and recorded in the manifest).
   Cosim startup/run manifest validates QEMU launch size equals manifest; never silently assume 512 MiB while
   QEMU has 1 GiB.
+- **Backend capability reconciliation:** manifest records backend capability/address limit for QEMU-backed
+  regions; currently `RemoteMemory`/`QemuRamBackend` supports only `<4 GiB`. Config/manifest validation rejects
+  or explicitly flags a QEMU-backed region/DMA aperture above that capability; 64-bit internal interfaces do
+  not imply >4 GiB backend support without a separately proven backend/transport extension.
 
 ## 7. Revised phase dependency graph
 
@@ -472,7 +567,7 @@ Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 5.5 (MUS
 | Canonical DMA pipeline | §4.2–4.3; `11` review corrections/behavior; `12` ownership/scope | Phase 3/4 tests run the same 9-stage order (master→firewall→IOVA split→translate→PA decode→PA region split→burst split→queue/WRR→target); doc 20/11/12 use identical order; walker direct path range/policy tests in `test_smmu`. |
 | Phase 5.5 guest-side execution | `21` scope/harness/acceptance; §1.7 QWP gates | Guest firmware under QEMU TCG performs MMIO/DMA/poll/IRQ/verify; host only boots/collects; non-identity SMMU translation + fault/no-side-effect tests; 19 repeats slice. |
 | Owned DMA payload | §4.3; `11` Interfaces/Tasks/Tests | `DmaRequest`/`DmaBurst` use refcounted `DmaPayloadHandle`; enqueue/release/cancel/reset lifetime tests; no raw `uint8_t*` in queued objects. |
-| Timing units | `11` Fabric behavior/Tests | Formula `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)`; all timing terms explicitly `_ns` (or `sc_time` conversion documented); timing tests assert units/no double count. |
+| Timing units | `11` Fabric behavior/Tests; §4.4 | Formula `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / fabric_link_bytes_per_second)`; all timing terms explicitly `_ns` (or `sc_time` conversion documented); timing tests assert units/single-owner/no double count. |
 | Address-map manifest method | §1.3, §6; `09` files/tests | One canonical JSON + `tools/socmap_gen.py` → generated SystemC + QEMU headers; manifest/schema version, QEMU compat baseline, content hash, CI diff/regeneration drift test. |
 | Dependency graph consistency | §7; phase plan `Depends on` headers | Graph shows Phase 8 depends Phase 7; Phase 9 uses Phase 7; Phase 10 depends 3/4/7, overlaps Phase 9, no Phase 9 dependency; Phase 6 consumes Phase 3 migration. |
 | MMU-L1 ABI | `12` MMU-L1 ABI section; §4.3 walker policy | Concrete bit-field table, 40-bit IOVA 3-level indexing, permissions/security/reserved-bit behavior, context registers/invalidations, walker range/access policy; tests cover descriptor/endian/reserved/width/fault; no ARM SMMUv3 compliance claim. |
@@ -495,3 +590,19 @@ Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 5.5 (MUS
 | **P1-2** QWP/Phase 5.5 dependencies | QWP-1 mandatory for SMMU guest MMIO window; QWP-4 mandatory for pre-translated DMA; QWP-2 mandatory only for new guest-deliverable IRQ wires (poll fault status allowed); QWP-3 mandatory only for SystemC-controlled CPU execution/reset (legacy dev90 supported); separate QWP-1/2/3 tests; no unpassed QWP functionality required. | 20 §1.7 matrix; 21 depends/scope/acceptance |
 | **P1-3** Manifest consistency | `soc_address_map.json` sole numeric aperture authority; `ip_manifest.json` references `region_id` only; generator resolves and rejects duplicate base/size; CI checks both generated headers against a pinned QEMU checkout commit via env/CLI path, no hard-coded developer paths. | 20 §1.1/§1.3/§6; 09 files/tests |
 | **P1-4** QWP-3 power semantics | SystemC PowerDomainRegistry/Controller owns power domains; QWP-3 controls only QEMU CPU execution/reset/halt/stop/debug snapshot; POWER_STATE_REQUEST routes to SystemC power controller, not QEMU; HALT/RESET never reported as hardware power removal/retention unless separately modeled and tested. | 20 §1.5/§1.7; 09 control client; 15/21 references |
+
+## 10. Supplemental architecture-hardening decision table (final review)
+
+| Item | Decision (concise) | Where changed / verified |
+|---|---|---|
+| **1. 40-bit address vs 32-bit RemoteMemory** | Internal interfaces stay 64-bit/40-bit model address; `QemuRamBackend` enforces actual `RemoteMemory` capability `<4 GiB` before side effects, returns explicit `ADDRESS_ERROR`, no truncation/cross-4GiB; QEMU RAM >4 GiB requires separately proven backend extension; default 0x80000000+1 GiB works below limit; manifest/config records backend limit and flags/rejects above. | 10 supplementary hardening/design/tests/acceptance; 13 backend constraint/tests; 20 §3/§6; traceability |
+| **2. CPU–DMA cache visibility contract** | Two modes: `simulation` (QEMU backend memory semantics; verify CPU↔DMA visibility) and `hardware_oriented` (non-cacheable mappings or explicit cache clean/invalidate; record ops modeled vs skipped). Required test sequence CPU write source → DMA read/check → DMA write dest → CPU read/verify; `DSB SY` is not cache maintenance; pass is not hardware coherency proof. | 10 supplementary hardening/tests; 20 §3.1; 21 scope/acceptance/run manifest; traceability |
+| **3. Timing ownership fabric vs DRAM** | Each latency component single owner: fabric setup/link transfer + queue/WRR = Phase 3; DRAM ACT/PRE/RCD/RP + bank scheduling/queue + DRAM read/write data burst = Phase 5; Remote-Port transport delay not separately modeled (Phase 0 policy). `T_fabric_transfer_ns` uses link bandwidth (NoC/link, not DRAM); `T_target_service_ns` includes DRAM burst once; no double count. | 20 §4.4; 10 target timing; 11 review corrections/timing/tests; 13 ownership/tests; 21 timed check |
+| **4. Phase 0 time-sync measurable acceptance** | Acceptance table: causality, monotonicity, deadlock freedom, IRQ status-before-IRQ ordering, timed job progress, repeatability; explicit async worker scenario MMIO START→BUSY→QEMU resumes/polls→SystemC SC_THREAD wakes/DMA→IRQ; if worker cannot progress, async timed jobs fail Phase 0 gate. | 08 review corrections/acceptance; 20 §5; 21 async test; traceability |
+| **5. SMMU fault snapshot semantics** | First-fault sticky; first fault latches record/IRQ; later faults increment `SMMU_FAULT_OVERFLOW.LATE_FAULT_COUNT`/`OVERFLOW` without overwriting; reading FAULT_STATUS or FAULT_INFO LOW latches per-requester coherent snapshot of all fault fields; W1C clears latch/snapshots/overflow; deterministic same-delta tie-break. | 12 ABI fault table/overflow/snapshot/tests; 20 §4.3; traceability |
+| **6. RANGE invalidation 4 GiB limit** | `SMMU_INV_PAGES` max 1,048,576 pages = 4 GiB per RANGE command; 40-bit IOVA = 1 TiB requires software split into multiple ≤4 GiB RANGE commands; `ALL` remains full-space; >limit returns `BAD_PAGES`, wrap `RANGE_WRAP`; tests cover split and reject. | 12 ABI invalidation/tests; traceability |
+| **7a. Context cache invalidation (P0)** | Any optional decoded-context cache must carry global/context generation tags and be invalidated/ignored on CONTEXT/ALL together with TLB; RANGE does not invalidate context cache; generation wrap flushes both; tests verify modified context takes effect only after invalidation. | 12 generation/context cache/tests; 20 §4.3 |
+| **7b. DMA quiesce/drain (P1)** | `SMMU_INV_CMD` does not cancel/drain in-flight; mapping change/reclaim sequence: stop new requests → wait `DmaFabric` per-master outstanding/drain=0 → update records + DSB SY → invalidate/poll → restart/reuse; no reuse before drain; tests old-mapping in-flight completion and sentinel unchanged after reclaim. | 11 review corrections/tests; 12 scope/tests; 20 §4.3; traceability |
+| **7c. Stage-6 PostTranslationPolicy hook (P1)** | Phase 3 declares/wires named `PostTranslationPolicy` hook at stage 6 after PA decode/before region-target split with default ALLOW; Phase 4 replaces implementation; stage order/observer tests; no PA policy before PA. | 11 files/tasks/tests/acceptance; 20 §4.2–4.3; 12 firewall policy/tests |
+| **7d. Multi-CPU/incomplete LOW/HIGH pairs (P1)** | Staging/snapshot per `(requester_id, register)` with QWP-1 requester token; 64-bit pair same requester serialized; different CPUs isolated; incomplete LOW discarded on next access/other register with no side effect; commit-on-HIGH HIGH without pending LOW = `INCOMPLETE_PAIR` error no side effect; per-requester snapshot isolation tests. | 20 §1.1.1; 09 tests; 12 error code/tests; traceability |
+| **Mismatches** | Fix `4 KiB/register boundaries` → 4 KiB page boundaries; standardize `rp_device_id`; fixed device ID ranges 100–199 proxy groups, 200–299 control, 300–399 IRQ wires, 400–499 reserved. | 09, 20, 12 references |

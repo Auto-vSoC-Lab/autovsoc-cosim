@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "platform_preset": "security_validation",
+  "profile": "functional",
+  "cache_visibility_mode": "hardware_oriented",
+  "dma_chunk": 4096,
+  "isp_max_dim": 256,
+  "isp_max_stride": 1024,
+  "isp_max_frame_bytes": 1048576,
+  "isp_max_pixels": 65536,
+  "ldc_max_dim": 256,
+  "ldc_max_stride": 1024,
+  "ldc_max_frame_bytes": 1048576,
+  "sip_max_buf": 4096,
+  "memory": {"dram_bytes": "0x40000000", "controller_count": 1},
+  "fabric": {"max_burst_bytes": 256, "max_outstanding": 16, "queue_depth": 256, "arbiter": "wrr"},
+  "smmu": {"page_size": 4096},
+  "video": {"camera_inputs": 2, "max_width": 1280, "max_height": 720},
+  "npu": {"lanes": 4, "local_sram_bytes": 1048576},
+  "trace": {"enabled": false}
+}

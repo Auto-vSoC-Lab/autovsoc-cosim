@@ -22,6 +22,23 @@ bool ResetController::reset_module(uint32_t id)
     return true;
 }
 
+void ResetController::register_domain(ResetDomain domain, ResetFn fn)
+{
+    if (fn) {
+        domains_[domain] = std::move(fn);
+    }
+}
+
+bool ResetController::reset_domain(ResetDomain domain)
+{
+    auto it = domains_.find(domain);
+    if (it == domains_.end()) {
+        return false;
+    }
+    it->second();
+    return true;
+}
+
 void ResetController::set_on_reset(std::function<void(uint32_t)> cb)
 {
     on_reset_ = std::move(cb);

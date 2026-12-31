@@ -15,6 +15,8 @@ LDLIBS ?= -lsystemc -lssl -lcrypto -lpthread
 
 CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/infrastructure/*.cpp) \
+	$(wildcard src/bridge/*.cpp) \
+	$(wildcard src/platform/*.cpp) \
 	$(wildcard src/devices/*.cpp) \
 	$(wildcard src/ips/isp/*.cpp) \
 	$(wildcard src/ips/ldc/*.cpp) \
@@ -44,6 +46,7 @@ endif
 ifneq ($(wildcard tests/sip/test_sip.cpp),)
 TEST_BINS += $(BUILD)/test_sip
 endif
+TEST_BINS += $(BUILD)/test_platform $(BUILD)/test_manifest_drift
 
 all: $(BIN)
 
@@ -75,6 +78,12 @@ $(BUILD)/test_sip.o: tests/sip/test_sip.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 endif
 
+$(BUILD)/test_platform.o: tests/platform/test_platform.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_manifest_drift.o: tests/platform/test_manifest_drift.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -105,6 +114,12 @@ $(BUILD)/test_sip: $(CORE_OBJS) $(BUILD)/test_sip.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 endif
 
+$(BUILD)/test_platform: $(CORE_OBJS) $(BUILD)/test_platform.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
+$(BUILD)/test_manifest_drift: $(CORE_OBJS) $(BUILD)/test_manifest_drift.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -117,6 +132,11 @@ endif
 ifneq ($(wildcard tests/sip/test_sip.cpp),)
 	$(BUILD)/test_sip
 endif
+	$(BUILD)/test_platform
+	$(BUILD)/test_manifest_drift
+
+check-manifests:
+	python3 tools/socmap_gen.py --check
 
 deps:
 	git submodule update --init --depth 1 third_party/libsystemctlm-soc
@@ -126,6 +146,7 @@ clean:
 
 -include $(CORE_OBJS:.o=.d) $(COSIM_OBJS:.o=.d) $(RP_OBJS:.o=.d)
 -include $(BUILD)/test_common.d $(BUILD)/test_secure.d $(BUILD)/test_isp.d \
-	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d
+	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d $(BUILD)/test_platform.d \
+	$(BUILD)/test_manifest_drift.d
 
-.PHONY: all test deps clean
+.PHONY: all test check-manifests deps clean

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "common/ip_timing.h"
 
@@ -32,6 +33,22 @@ struct SocConfig {
     TimingParams sip;
     TimingParams soc;
     bool trace_enabled = false;
+
+    // Phase 1 platform configuration fields (defaults preserve legacy behavior).
+    std::string platform_preset = "compact";
+    std::string cache_visibility_mode = "simulation";
+    uint64_t dram_bytes = 1ULL << 30;
+    uint32_t dram_controller_count = 1;
+    uint32_t fabric_max_burst_bytes = 256;
+    uint32_t fabric_max_outstanding = 16;
+    uint32_t fabric_queue_depth = 256;
+    std::string fabric_arbiter = "wrr";
+    uint32_t smmu_page_size = 4096;
+    uint32_t video_camera_inputs = 2;
+    uint32_t video_max_width = 1280;
+    uint32_t video_max_height = 720;
+    uint32_t npu_lanes = 4;
+    uint32_t npu_local_sram_bytes = 1u << 20;
 
     static SocConfig from_env();
 };

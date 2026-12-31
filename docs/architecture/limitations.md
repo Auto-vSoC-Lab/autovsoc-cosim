@@ -93,6 +93,8 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
   extension.
 - QWP-1..4 QEMU-side integration work packages are not implemented; new SystemC groups are not guest-visible.
+- MemoryService/DMA fabric/SystemMMU/DRAM controller core libraries are implemented and unit-tested (Phase
+  2–5); full guest-visible SMMU MMIO, QWP transport, legacy IP migration, and Phase 5.5 firmware remain open.
 
 ## ABI / reset notes
 

@@ -32,7 +32,8 @@ executed evidence; implementation phases replace them with executed test names/r
 Phase 0/1 executed evidence is recorded in `docs/verification/phase0-feasibility-report.md` and
 `docs/verification/phase1-platform-report.md`; Phase 2 MemoryService evidence is in
 `docs/architecture/memory-service.md` (`build/test_memory`); Phase 3 DMA fabric evidence is in
-`docs/architecture/dma-fabric-contract.md` (`build/test_fabric`).
+`docs/architecture/dma-fabric-contract.md` (`build/test_fabric`); Phase 4 SystemMMU core evidence is in
+`docs/architecture/smmu-contract.md` (`build/test_smmu`).
 
 | Plan item | Requirement | Planned test / evidence | Authoritative plan |
 |---|---|---|---|

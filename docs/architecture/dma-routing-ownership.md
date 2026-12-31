@@ -40,6 +40,14 @@ Phase 5 DRAM controller owns ACT/PRE/RCD/RP, bank scheduling/queue, turnaround a
 `T_target_service_ns` (counted once). Remote-Port transport delay is not separately modeled and follows the
 Phase 0 time-sync policy.
 
+## Phase 4 implementation status
+
+`include/smmu/system_mmu.h` implements the reduced MMU-L1 translation/TLB/fault model and `DmaSmmuHook`;
+`include/interconnect/firewall.h` implements stage-2 pre-translation and stage-6 physical-region policy.
+`tests/smmu/test_smmu.cpp` covers descriptor/walk/permission/invalidation/fault snapshot and
+firewall+SystemMmu+fabric integration. Guest MMIO register bank/QWP-1 transport and full guest-RAM StreamTable
+integration remain follow-up work; no ARM SMMUv3 compliance claim.
+
 ## Phase 3 implementation status
 
 `include/interconnect/dma_fabric.h` and `src/interconnect/dma_fabric.cpp` implement the pipeline with stage-2/3/4/6

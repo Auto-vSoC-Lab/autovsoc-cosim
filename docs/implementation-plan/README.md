@@ -21,7 +21,6 @@ Baseline: merged `origin/main` (`86737ec`; IP-centric refactor merged, previousl
   - `17-hybrid-soc-phase9-sail-scp.md` — SAIL DCLS/Safety Monitor + SCP
   - `18-hybrid-soc-phase10-hsio-peripherals.md` — PCIe/UFS/Ethernet/CAN/PTP + peripherals
   - `19-hybrid-soc-phase11-verification.md` — full verification/performance/release
-- **Historical (completed) IP-centric refactor plan set:** `00-overview.md`..`06-phase5-integration.md`.
 
 ## Authorization state
 

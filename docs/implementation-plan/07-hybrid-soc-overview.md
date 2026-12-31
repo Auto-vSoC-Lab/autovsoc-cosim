@@ -5,7 +5,7 @@ platform skeleton planned; Phase 2+ not authorized
 Controlling spec: `promts/autovsoc_hybrid_soc_hw_spec_v1.0.md` (v1.0.0-draft)
 Repository: `D:\Auto-vSoC-Lab\autovsoc-cosim`
 Baseline branch: `feature/ip-centric-ip-subsystems` @ `45704fca9535826d14c42fcc9ae25e5304a937b2`
-Previous milestone: IP-centric ISP/LDC/SIP refactor (`00-overview.md`..`06-phase5-integration.md`), implemented.
+Previous milestone: IP-centric ISP/LDC/SIP refactor (merged via PR #1), implemented; completed plan files removed.
 
 ## 1. Audit baseline
 
@@ -116,7 +116,6 @@ and treat new subsystem windows as future migrations.
 
 ## 7. Plan files
 
-- `00-overview.md`..`06-phase5-integration.md` — completed IP-centric refactor
 - `07-hybrid-soc-overview.md` (this file) — audit summary, ownership/CPU/memory decisions, roadmap
 - `08-hybrid-soc-phase0-feasibility.md` — Phase 0 tasks, docs deliverables, QEMU rebuild evidence
 - `09-hybrid-soc-phase1-platform.md` — Phase 1 platform skeleton, files, validation rules, tests

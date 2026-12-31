@@ -18,8 +18,8 @@ namespace autovsoc {
 class OtpTarget {
 public:
     virtual ~OtpTarget() = default;
-    virtual uint32_t read_word(unsigned idx) = 0;
-    virtual void or_bits(unsigned idx, uint32_t bits) = 0;
+    virtual bool read_word(unsigned idx, uint32_t *val) = 0;
+    virtual bool or_bits(unsigned idx, uint32_t bits) = 0;
 };
 
 // Standalone OTP backing for the SystemC testbench (the QEMU OTP device is
@@ -28,15 +28,23 @@ class SimpleOtp : public OtpTarget {
 public:
     uint32_t fuse[256] = {};
 
-    uint32_t read_word(unsigned idx) override
+    bool read_word(unsigned idx, uint32_t *val) override
     {
-        return idx < 256 ? fuse[idx] : 0;
-    }
-    void or_bits(unsigned idx, uint32_t bits) override
-    {
-        if (idx < 256) {
-            fuse[idx] |= bits;
+        if (idx >= 256) {
+            return false;
         }
+        if (val) {
+            *val = fuse[idx];
+        }
+        return true;
+    }
+    bool or_bits(unsigned idx, uint32_t bits) override
+    {
+        if (idx >= 256) {
+            return false;
+        }
+        fuse[idx] |= bits;
+        return true;
     }
 };
 
@@ -59,7 +67,7 @@ struct BootctrlModule : sc_core::sc_module {
 
 private:
     void run();
-    uint32_t stored_counter() const;
+    bool stored_counter(uint32_t *out) const;
 
     uint32_t image_addr_ = 0, image_len_ = 0, image_counter_ = 0;
     uint32_t result_ = 0, release_ = 0, irq_status_ = 0;

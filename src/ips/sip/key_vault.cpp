@@ -1,14 +1,16 @@
-#include "key_vault.h"
+#include "ips/sip/key_vault.h"
+
 #include <cstring>
+#include <openssl/crypto.h>
 
 namespace autovsoc {
 
 bool KeyVault::load(unsigned slot, const uint8_t *key, size_t len)
 {
-    if (slot >= kSlots || len == 0 || len > kMaxKey) {
+    if (slot >= kSlots || key == nullptr || len == 0 || len > kMaxKey) {
         return false;
     }
-    memset(keys_[slot], 0, kMaxKey);
+    OPENSSL_cleanse(keys_[slot], kMaxKey);
     memcpy(keys_[slot], key, len);
     len_[slot] = len;
     valid_[slot] = true;
@@ -17,7 +19,7 @@ bool KeyVault::load(unsigned slot, const uint8_t *key, size_t len)
 
 bool KeyVault::get(unsigned slot, uint8_t *out, size_t *len_out) const
 {
-    if (slot >= kSlots || !valid_[slot]) {
+    if (slot >= kSlots || !valid_[slot] || out == nullptr) {
         return false;
     }
     memcpy(out, keys_[slot], len_[slot]);
@@ -39,9 +41,9 @@ size_t KeyVault::length(unsigned slot) const
 
 void KeyVault::zeroize()
 {
-    memset(keys_, 0, sizeof(keys_));
-    memset(len_, 0, sizeof(len_));
-    memset(valid_, 0, sizeof(valid_));
+    OPENSSL_cleanse(keys_, sizeof(keys_));
+    OPENSSL_cleanse(len_, sizeof(len_));
+    OPENSSL_cleanse(valid_, sizeof(valid_));
 }
 
 } // namespace autovsoc

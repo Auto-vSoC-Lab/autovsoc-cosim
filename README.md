@@ -18,7 +18,7 @@ machine `autovsoc-v1`).
 | 3 | `SecdebugModule` (lifecycle OPEN/PROVISIONED/LOCKED/RMA) | `0x2430_0000` |
 | 4 | `BootctrlModule` (+ `RemoteOtp` using QEMU OTP) | `0x1000_8000` |
 | 5 | `IspModule` (pass-through / RGB888 -> ARGB8888) | `0x2210_0000` |
-| 6 | `LdcModule` (identity / radial bilinear correction) | `0x2220_0000` |
+| 6 | `LdcModule` (no-radial-distortion normalized mapping / radial bilinear correction) | `0x2220_0000` |
 | 20 | `RemoteMemory` guest-memory initiator | DRAM / SRAM / OTP via QEMU |
 | 90 | `CtrlBridge` reset target | reset target module id 1..6 |
 | 500 | `remoteport_tlm_wires` | 8 IRQ wires: HSM done/err/alert, TRNG, secdebug, bootctrl, ISP, LDC |
@@ -29,19 +29,44 @@ reaches QEMU OTP through `RemoteOtp`) with `RemoteMemory` `master_id=0`; ISP/LDC
 through the `autovsoc-dma-fabric` master AddressSpaces.
 
 The secure modules use OpenSSL for cryptographic primitives (SHA-256, HMAC, AES-CTR,
-AES-CMAC, ECDSA P-256 verification, RNG). ECDSA P-256 is advertised only when the
-linked OpenSSL supports it. `TrngModule`'s deterministic mode is a non-production
-test mode.
+AES-CMAC, ECDSA P-256 verification, RNG). The OpenSSL EC backend is mandatory in
+this build (`CryptoEngine::ecdsa_supported()` returns `true`), so ECDSA P-256
+capability bit 5 is always advertised. `TrngModule`'s deterministic mode is a
+non-production test mode.
 
 ## Repository layout
 
 ```text
-include/        public module headers (secure + ISP/LDC)
-src/            cosim_top.cpp, bridge_tlm.h, secure module implementations
-tests/          test_secure.cpp standalone secure KAT testbench
+include/
+  common/          reusable IP helpers (job state/generation, timing, registers,
+                   IRQ controller, DMA channel, master registry, trace)
+  infrastructure/  SocConfig, clock-domain config, ResetController, DeviceMap
+  ips/             ISP, LDC and SIP subsystems (registers, stages/engines, IP classes)
+  hsm_module.h     compatibility wrapper -> ips/sip/sip_ip.h
+  isp_module.h     compatibility wrapper -> ips/isp/isp_ip.h
+  ldc_module.h     compatibility wrapper -> ips/ldc/ldc_ip.h
+  key_vault.h      compatibility wrapper -> ips/sip/key_vault.h
+  trng_module.h, secdebug_module.h, bootctrl_module.h, secure_mem.h, crypto_engine.h, ...
+src/
+  common/ infrastructure/ ips/   implementations of the above
+  bridge_tlm.h     QEMU/Remote-Port adapter (RegTlmBridge, CtrlBridge,
+                   RemoteMemory, MasterSecureMemory, RemoteOtp)
+  cosim_top.cpp    composition/binding only
+tests/
+  common/test_common.cpp   bridge/DMA/IRQ/reset/trace/config tests
+  isp/test_isp.cpp         ISP golden/error/BUSY/reset/timed tests
+  ldc/test_ldc.cpp         LDC golden/interpolation/error/BUSY/reset/timed tests
+  sip/test_sip.cpp         SIP commands/busy/IRQ/reset/trace/timed tests
+  test_secure.cpp          secure KATs + boot/OTP/bridge checks
+  vectors/                 Phase 0 golden ISP/LDC vectors
+docs/           documentation index (see docs/README.md)
 third_party/    libsystemctlm-soc submodule (libremote-port)
 Makefile
 ```
+
+Documentation index and precedence: [`docs/README.md`](docs/README.md). Normative QEMU-visible
+register/ABI maps are in `docs/register-maps/`; internal IP specifications are in `docs/ip-specs/`;
+baseline evidence and traceability are in `docs/verification/`.
 
 ## Requirements
 
@@ -55,7 +80,7 @@ Makefile
 On Debian/Ubuntu/WSL, install the compiler/OpenSSL packages matching your distro
 (for example `g++ make libssl-dev`), and install SystemC 2.3.4 development files
 (`libsystemc-dev` or a local SystemC build). Override include/library paths via
-`CXXFLAGS` / `LDFLAGS` / `LDLIBS` if SystemC is in a non-system prefix.
+`CXXFLAGS` / `LDLIBS` if SystemC is in a non-system prefix.
 
 ## Build
 
@@ -67,8 +92,10 @@ git submodule update --init --depth 1 third_party/libsystemctlm-soc
 make -j4
 # binary: build/autovsoc-cosim
 
-# standalone secure KAT testbench (all secure modules):
+# standalone unit/IP tests:
 make test
+# runs build/test_common, build/test_secure, build/test_isp,
+#      build/test_ldc, build/test_sip
 ```
 
 Overrides:
@@ -110,20 +137,40 @@ SystemC-backed window.)
 
 ## Protocol / behaviour notes
 
-- Implements legacy remote-port v4.x busaccess layout only (58-byte packet:
-  20-byte header + 38-byte body); no extended caps, byte-enables, master-id
-  extension, or ATS.
+- The bundled Remote-Port library includes optional capability/extended-layout support, but
+  the current QEMU peer advertises no capabilities in HELLO and negotiates the legacy
+  remote-port v4.x busaccess layout (58-byte packet: 20-byte header + 38-byte body). This
+  bridge intentionally does not claim or depend on extended byte-enable, ATS/PASID,
+  extended-attribute, or generalized master-ID semantics.
+- `master_id` 0/2/3 is a QEMU routing key (generic/system memory 0, ISP 2, LDC 3), not a
+  generic SMMU StreamID. In current QEMU, ISP/LDC master AddressSpaces sit behind the SMMUv3
+  platform masters (fixed StreamID = fabric master id when translation is active); master 0
+  goes directly to system memory.
 - Reset notifications are sent by QEMU on dev 90; notifications before the first
   client connection are dropped (QEMU never blocks during realize/reset).
 - `CtrlBridge` resets the targeted module and updates IRQ wires through
   `update_irqs()`.
 - `BootctrlModule` preserves OTP fuses/rollback counters and lifecycle state in
   QEMU OTP/secdebug; its own image configuration/result is cleared by reset.
+- Simulation profiles: `AUTOVSOC_PROFILE=functional` (default; command/START
+  completion, status/result, output and IRQ are visible to the next MMIO read) or
+  `AUTOVSOC_PROFILE=timed` (opt-in; BUSY observable, modeled stage/DMA delays,
+  event-driven IRQ callbacks). `AUTOVSOC_TRACE=<non-empty>` enables structured
+  trace events to stderr (never key bytes or payload dumps).
+- Model resource limits (simulation constraints, not hardware ABI limits):
+  `AUTOVSOC_ISP_MAX_DIM`, `AUTOVSOC_ISP_MAX_STRIDE`, `AUTOVSOC_LDC_MAX_DIM`,
+  `AUTOVSOC_LDC_MAX_STRIDE`, `AUTOVSOC_LDC_MAX_FRAME_BYTES`,
+  `AUTOVSOC_SIP_MAX_BUF`, `AUTOVSOC_DMA_CHUNK`.
 - No cycle-accurate timing, silicon-security, or cryptographic side-channel claims.
 
 ## Limitations
 
-- Legacy remote-port layout only; no `CAP_BUSACCESS_EXT_BASE`, byte enables, or ATS.
+- Current QEMU peer uses the legacy remote-port layout (no `CAP_BUSACCESS_EXT_BASE`, byte
+  enables, or ATS); the library itself supports optional extensions but this bridge does not
+  rely on them.
+- BootCtrl/`RemoteOtp` OTP transport failures map to `BAD_ARG (5)` (see `docs/register-maps/bootctrl.md`).
 - Single SystemC client per QEMU run; first proxied access blocks for the client.
 - `TrngModule` deterministic mode is for tests, not production entropy.
 - OTP/eFuse is owned by QEMU, not this repository.
+- All timing parameters are simulation-model estimates (`TBD` for real hardware).
+- See [`docs/architecture/limitations.md`](docs/architecture/limitations.md) for the full list.

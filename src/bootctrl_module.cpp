@@ -1,4 +1,5 @@
 #include "bootctrl_module.h"
+#include "crypto_engine.h"
 #include <cstring>
 #include <vector>
 
@@ -22,27 +23,39 @@ void BootctrlModule::reset()
     memset(digest_, 0, sizeof(digest_));
 }
 
-uint32_t BootctrlModule::stored_counter() const
+bool BootctrlModule::stored_counter(uint32_t *out) const
 {
-    uint32_t bits = otp->read_word(kOtpRollback) & 0xffffffu;
+    uint32_t bits = 0;
     uint32_t n = 0;
 
+    if (!otp || !otp->read_word(kOtpRollback, &bits)) {
+        return false;
+    }
+    bits &= 0xffffffu;
     while (bits) {
         n += bits & 1u;
         bits >>= 1;
     }
-    return n;
+    if (out) {
+        *out = n;
+    }
+    return true;
 }
 
 void BootctrlModule::run()
 {
     uint8_t hmac[32];
     uint32_t res = AUTOVSOC_BOOT_RESULT_BAD_ARG;
-    uint32_t stored;
+    uint32_t stored = 0;
+    uint32_t otp_hw = 0;
     std::vector<uint8_t> buf;
 
     release_ = 0;
     irq_status_ = 0;
+    memset(digest_, 0, sizeof(digest_));
+    if (!mem || !otp) {
+        goto done;
+    }
     if (image_len_ == 0 || image_len_ > kMaxImage ||
         (uint64_t)image_addr_ + image_len_ + 32 > 0x100000000ULL) {
         goto done;
@@ -63,7 +76,10 @@ void BootctrlModule::run()
             goto done;
         }
     }
-    if (otp->read_word(kOtpHw) & 1u) {
+    if (!otp->read_word(kOtpHw, &otp_hw)) {
+        goto done;
+    }
+    if (otp_hw & 1u) {
         res = AUTOVSOC_BOOT_RESULT_REVOKED;
         goto done;
     }
@@ -74,13 +90,17 @@ void BootctrlModule::run()
     if (image_counter_ > kMaxRollback) {
         goto done;
     }
-    stored = stored_counter();
+    if (!stored_counter(&stored)) {
+        goto done;
+    }
     if (image_counter_ <= stored) {
         res = AUTOVSOC_BOOT_RESULT_ROLLBACK;
         goto done;
     }
     for (uint32_t i = stored; i < image_counter_; i++) {
-        otp->or_bits(kOtpRollback, 1u << i);
+        if (!otp->or_bits(kOtpRollback, 1u << i)) {
+            goto done;
+        }
     }
     release_ = 7;
     res = AUTOVSOC_BOOT_RESULT_PASS;
@@ -99,7 +119,10 @@ uint32_t BootctrlModule::read_reg(uint32_t off)
     case 0x04: return image_len_;
     case 0x0c: return result_;
     case 0x10: return release_;
-    case 0x14: return otp ? stored_counter() : 0;
+    case 0x14: {
+        uint32_t n = 0;
+        return stored_counter(&n) ? n : 0;
+    }
     case 0x18: return image_counter_;
     case 0x44: return irq_status_;
     default:

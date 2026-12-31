@@ -13,6 +13,7 @@
 #include "trng_module.h"
 #include "secdebug_module.h"
 #include "bootctrl_module.h"
+#include "bridge_tlm.h"
 
 using namespace autovsoc;
 
@@ -184,6 +185,25 @@ int sc_main(int argc, char **argv)
         CHECK(memcmp(got, cmac_tag, 16) == 0);
         hsm.write_reg(0x34, 7);
 
+        /* AES-CMAC zero-length: source memory must not be read. */
+        {
+            uint8_t expected_cmac0[16];
+            uint8_t dummy = 0;
+
+            CHECK(CryptoEngine::aes_cmac(aes_key, 16, &dummy, 0, expected_cmac0));
+            CHECK_EQ(hsm_cmd(0xffffffffu, scratch + 0x100, 0, 2,
+                             AUTOVSOC_SEC_HSM_CMD_AES_CMAC), 0);
+            read_buf(scratch + 0x100, got, 16);
+            CHECK(memcmp(got, expected_cmac0, 16) == 0);
+            hsm.write_reg(0x34, 7);
+        }
+
+        /* AES-CTR IV address overflow: src + length + 16 exceeds 2^32. */
+        CHECK_EQ(hsm_cmd(0xfffffff0u, scratch + 0x100, 16, 2,
+                         AUTOVSOC_SEC_HSM_CMD_AES_CTR_ENC),
+                 AUTOVSOC_SEC_RES_CRYPTO);
+        hsm.write_reg(0x34, 7);
+
         /* ECDSA P-256 verify through OpenSSL */
         uint8_t pub[64], sig[64], buf96[96];
 
@@ -296,6 +316,14 @@ int sc_main(int argc, char **argv)
         CHECK_EQ(bc.result(), 0);
         CHECK_EQ(bc.read_reg(0x14), 2);
 
+        /* Early failure clears the digest from the previous successful run. */
+        bc.write_reg(0x04, 0);
+        bc.write_reg(0x08, 1);
+        CHECK_EQ(bc.result(), AUTOVSOC_BOOT_RESULT_BAD_ARG);
+        CHECK_EQ(bc.read_reg(0x20), 0);
+        CHECK_EQ(bc.read_reg(0x24), 0);
+        bc.write_reg(0x04, 17);
+
         uint8_t bad[17];
         memcpy(bad, img_str, 17);
         bad[0] ^= 1;
@@ -325,6 +353,73 @@ int sc_main(int argc, char **argv)
         bc_rma.write_reg(0x18, 1);
         bc_rma.write_reg(0x08, 1);
         CHECK_EQ(bc_rma.result(), 4);
+    }
+
+    /* --- RegTlmBridge validation --- */
+    {
+        struct DummyReg {
+            uint32_t v = 0;
+            uint32_t read_reg(uint32_t) { return v; }
+            void write_reg(uint32_t, uint32_t x) { v = x; }
+        };
+        DummyReg reg;
+        RegTlmBridge<DummyReg> br("br", &reg, 0x1000, 0x100);
+        uint8_t data[4] = {1, 2, 3, 4};
+        sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
+        tlm::tlm_generic_payload trans;
+
+        trans.set_data_ptr(data);
+        trans.set_data_length(4);
+        trans.set_streaming_width(4);
+        trans.set_address(0x1000);
+        trans.set_command(tlm::TLM_IGNORE_COMMAND);
+        br.b_transport(trans, delay);
+        CHECK_EQ(trans.get_response_status(), tlm::TLM_COMMAND_ERROR_RESPONSE);
+
+        trans.set_command(tlm::TLM_WRITE_COMMAND);
+        trans.set_byte_enable_ptr(data);
+        trans.set_byte_enable_length(4);
+        br.b_transport(trans, delay);
+        CHECK_EQ(trans.get_response_status(), tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE);
+        trans.set_byte_enable_ptr(nullptr);
+        trans.set_byte_enable_length(0);
+
+        trans.set_streaming_width(8);
+        br.b_transport(trans, delay);
+        CHECK_EQ(trans.get_response_status(), tlm::TLM_BURST_ERROR_RESPONSE);
+        trans.set_streaming_width(4);
+
+        trans.set_address(0x1100);
+        br.b_transport(trans, delay);
+        CHECK_EQ(trans.get_response_status(), tlm::TLM_ADDRESS_ERROR_RESPONSE);
+        trans.set_address(0x1000);
+        trans.set_data_ptr(nullptr);
+        br.b_transport(trans, delay);
+        CHECK_EQ(trans.get_response_status(), tlm::TLM_GENERIC_ERROR_RESPONSE);
+        trans.set_data_ptr(data);
+
+        br.b_transport(trans, delay);
+        CHECK_EQ(trans.get_response_status(), tlm::TLM_OK_RESPONSE);
+        CHECK_EQ(reg.v, 0x04030201u);
+    }
+
+    /* --- OTP transport failure must not report PASS --- */
+    {
+        struct FailingOtp : OtpTarget {
+            bool read_word(unsigned, uint32_t *) override { return false; }
+            bool or_bits(unsigned, uint32_t) override { return false; }
+        };
+        FailingOtp bad_otp;
+        SecdebugModule sd_fail("sd_fail");
+        BootctrlModule bc_fail("bc_fail", &mem, &hsm, &sd_fail, &bad_otp);
+
+        bc_fail.write_reg(0x00, 0x80020100);
+        bc_fail.write_reg(0x04, 17);
+        bc_fail.write_reg(0x18, 1);
+        bc_fail.write_reg(0x08, 1);
+        CHECK_EQ(bc_fail.result(), AUTOVSOC_BOOT_RESULT_BAD_ARG);
+        CHECK_EQ(bc_fail.release(), 0);
+        CHECK(bc_fail.irq());
     }
 
     if (failures == 0) {

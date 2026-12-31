@@ -1,0 +1,146 @@
+# Final engineering report (spec §18.5)
+
+Status: implemented and verified (2026-12-31)
+Repository: `Auto-vSoC-Lab/autovsoc-cosim` (baseline `6c9adb3` + working tree changes)
+QEMU: `/home/duoq/autovsoc-src` @ `2187f4bf45`, build `/home/duoq/autovsoc-build`
+
+## 1. Final architecture
+
+See `../architecture/overview.md` for the full layer diagram. Summary:
+
+- Adapter: `src/bridge_tlm.h` (`RegTlmBridge`, `CtrlBridge`, `RemoteMemory`,
+  `MasterSecureMemory`, `RemoteOtp`).
+- Infrastructure: `SocConfig`, `DeviceMap`, `ResetController`, `ClockDomainConfig`,
+  `TraceSink`, `DmaMasterRegistry`.
+- IP subsystems: ISP (`ips/isp`), LDC (`ips/ldc`), SIP (`ips/sip`, external class
+  `HsmModule`). Each owns a register bank, job/command scheduler, DMA channel, timing
+  model, IRQ controller and event-driven `on_irq_change` callback.
+- Separate unchanged devices: TRNG, SecDebug, BootCtrl (+ `RemoteOtp`).
+- Functional backends: OpenSSL via `CryptoEngine` and SIP engine wrappers.
+
+## 2. Current-to-target component mapping
+
+| Baseline | Final |
+|---|---|
+| Inline `IspModule` / `LdcModule` headers | `include/ips/{isp,ldc}/*`, `src/ips/{isp,ldc}/*`; compatibility wrapper headers |
+| `src/hsm_module.cpp`, `src/key_vault.cpp`, `include/hsm_module.h` | `include/src/ips/sip/*` (registers, scheduler, Key Vault, engines, `sip_ip`); wrapper `hsm_module.h` and `key_vault.h` |
+| Monolithic `bridge_tlm.h` | Hardened adapter: payload/command/range validation, explicit little-endian, optional register-access delay, OTP failure propagation |
+| `cosim_top.cpp` literals | Composition using `SocConfig`, `DeviceMap`, `ResetController`, `DmaMasterRegistry`, `TraceSink`, `on_irq_change` callbacks |
+| No common helpers | `include/common/*`, `include/infrastructure/*`, `src/common/*`, `src/infrastructure/*` |
+| `test_secure` only | `test_common`, `test_isp`, `test_ldc`, `test_sip`, `test_secure` |
+
+## 3. Added / modified / deleted files
+
+**Added:**
+
+- `include/common/`: `dma_channel.h`, `dma_master_registry.h`, `ip_state.h`,
+  `ip_timing.h`, `irq_controller.h`, `register_access.h`, `trace.h`
+- `include/infrastructure/`: `clock_domains.h`, `device_map.h`,
+  `reset_controller.h`, `soc_config.h`
+- `include/ips/isp/`: `isp_ip.h`, `isp_pipeline.h`, `isp_registers.h`, `isp_stage.h`
+- `include/ips/ldc/`: `ldc_ip.h`, `ldc_registers.h`, `ldc_coordinate.h`,
+  `ldc_interpolation.h`
+- `include/ips/sip/`: `sip_ip.h`, `sip_registers.h`, `sip_scheduler.h`,
+  `key_vault.h`, `engines/{sha,aes,hmac,ecdsa}_hardware_engine.h`
+- `src/common/trace.cpp`, `src/infrastructure/{soc_config,reset_controller}.cpp`
+- `src/ips/isp/{isp_ip,isp_pipeline,isp_registers}.cpp`
+- `src/ips/ldc/{ldc_ip,ldc_registers}.cpp`
+- `src/ips/sip/{sip_ip,sip_registers,sip_scheduler,key_vault}.cpp`,
+  `src/ips/sip/engines/{sha,aes,hmac,ecdsa}_hardware_engine.cpp`
+- `tests/common/test_common.cpp`, `tests/isp/test_isp.cpp`,
+  `tests/ldc/test_ldc.cpp`, `tests/sip/test_sip.cpp`
+- `docs/architecture/{overview,transport-and-dma,limitations}.md`,
+  `docs/verification/final-report.md` (plus earlier Phase 0 docs/vector data)
+
+**Modified:** `Makefile`, `README.md`, `include/bootctrl_module.h`,
+`include/hsm_module.h`, `include/isp_module.h`, `include/ldc_module.h`,
+`include/key_vault.h`, `src/bootctrl_module.cpp`, `src/bridge_tlm.h`,
+`src/cosim_top.cpp`, `tests/test_secure.cpp`, `docs/**`.
+
+**Deleted:** `src/hsm_module.cpp`, `src/key_vault.cpp` (moved into `src/ips/sip/`).
+
+## 4. Register compatibility report
+
+Unchanged and verified by tests:
+
+- Device IDs: HSM 1, TRNG 2, SecDebug 3, BootCtrl 4, ISP 5, LDC 6, MEM 20, CTRL 90,
+  WIRES 500.
+- MMIO bases/sizes: `0x2400_0000`, `0x2420_0000`, `0x2430_0000`, `0x1000_8000`,
+  `0x2210_0000`, `0x2220_0000`, all `0x1000`.
+- HSM offsets `0x00..0x38`, commands 1..7, results 0..6, capability bits 0..5;
+  ISP offsets `0x00..0x34`; LDC offsets `0x00..0x40`; TRNG/SecDebug/BootCtrl maps.
+- IRQ wires 0..7 in the original order; `QEMU` ABI tests and qtest suite pass.
+
+## 5. Remote-Port / DMA routing
+
+`sysmem` master 0 (HSM/BootCtrl/OTP/general), `isp_mem` master 2, `ldc_mem` master 3
+via `MasterSecureMemory`. `master_id` is a QEMU routing key, not a generic SMMU
+StreamID. Details in `../architecture/transport-and-dma.md`.
+
+## 6. Build commands and output summary
+
+```bash
+make -C /mnt/d/Auto-vSoC-Lab/autovsoc-cosim \
+     BUILD=/home/duoq/autovsoc-cosim-repo-build -j4
+make -C /mnt/d/Auto-vSoC-Lab/autovsoc-cosim \
+     BUILD=/home/duoq/autovsoc-cosim-repo-build test
+```
+
+Clean rebuild exit 0; `build/autovsoc-cosim` produced. No first-party warnings
+(with `-Wall -Wextra`); third-party libremote-port unused-parameter warnings come from
+vendored headers/objects. Warning provenance: all warnings are in
+`third_party/libsystemctlm-soc/...`.
+
+## 7. Tests executed and results
+
+Standalone (`make test`):
+
+- `build/test_common` — `ALL COMMON TESTS PASSED`
+- `build/test_secure` — `ALL SECURE SYSTEMC TESTS PASSED`
+- `build/test_isp` — `ALL ISP TESTS PASSED`
+- `build/test_ldc` — `ALL LDC TESTS PASSED`
+- `build/test_sip` — `ALL SIP TESTS PASSED`
+
+QEMU qtests (fresh `AUTOVSOC_SC_BIN`, `QTEST_QEMU_BINARY=/home/duoq/autovsoc-build/qemu-system-aarch64`):
+
+```bash
+/home/duoq/autovsoc-build/tests/qtest/autovsoc-v1-test
+```
+
+Result: **37/37 tests ok** (machine-init, memory-map, cpu-probe, uart-mmio, uart-console,
+gic-topology, mailbox, reset-domains, power-sequence, dma, can, eth, i2c-spi-gpio-timer-wdt,
+otp, trng, secdebug, hsm, secure-boot, secure-boot-revoked-lifecycle, alert-fanout,
+reset-domains-secure, csi, isp, ldc, dpu, video-pipeline, system-integration, m85-irq,
+smmu-pcie, platform-smmu, dma-fabric, secure-systemc-smoke, secure-systemc-full,
+secure-systemc-boot-negative, video-systemc, video-systemc-pipeline, all-systemc).
+
+Functional immediate read-after-write compatibility is exercised by the SystemC qtests
+(e.g. `secure-systemc-*`, `video-systemc*`) and standalone tests.
+
+## 8. Timing model and example result
+
+- `TimingParams`: `setup_ns`, `dma_fixed_ns`, `dma_bytes_per_sec`,
+  `process_work_units_per_sec`, `completion_ns`, `reg_access_ns`.
+- Functional profile (default): all modeled delays zero; START/COMMAND completes before
+  the write returns (output, status/result, IRQ visible to next MMIO read).
+- Timed profile (`AUTOVSOC_PROFILE=timed`, simulation estimates/TBD):
+  `T_job = T_setup + T_dma_read + T_processing + T_dma_write + T_completion`.
+- Example measured in `tests/isp/test_isp.cpp`: 4x2 RGB888 pass-through with
+  `setup=100 ns`, `dma_fixed=10 ns` per row read+write, `completion=50 ns` →
+  completion at `100 + 2*(10+0+10) + 50 = 190 ns` simulation time (verified equal to
+  `last_job_time()` and IRQ assertion time; output visible before IRQ).
+- LDC 4x4 timed test: `170 ns`; SIP SHA-256 3-byte timed test: `170 ns`.
+
+## 9. Known limitations / TBDs
+
+See `../architecture/limitations.md` (no cycle accuracy, legacy Remote-Port boundary,
+RemoteMemory per-chunk delay discarded, software Key Vault, OpenSSL backend, OTP owned by
+QEMU, model resource limits, one in-flight SIP command, timing values are estimates).
+
+## 10. Recommended next milestone
+
+- Add a QEMU qtest with a polling loop under `AUTOVSOC_PROFILE=timed` to exercise
+  delayed completion end-to-end (QEMU-side change; SystemC timed behavior is already
+  covered by standalone tests).
+- Consider a tiled/cache LDC path and hardware-model crypto cores only if moving toward
+  RTL; use `../ip-specs/rtl-readiness.md` as the gap checklist.

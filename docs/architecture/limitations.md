@@ -86,9 +86,10 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 ## Hybrid SoC boundary / Phase 0 limitations
 
 - CPU RAM/fetch bypasses SystemC (`qemu_direct`) and no cache-coherency/architectural-fabric claim is made.
-- Current Remote-Port/SystemC execution model blocks async `SC_THREAD` worker progress while QEMU guest
-  continues running; timed profile async jobs stay BUSY. Phase 0 time-sync gate is not met; see
-  `qemu-systemc-time-sync.md`. Functional profile remains the verified path.
+- Remote-Port/SystemC uses non-blocking socket processing so async `SC_THREAD` workers progress while QEMU
+  runs guest code (verified with timed HSM job; see `qemu-systemc-time-sync.md`). QEMU virtual time and
+  SystemC `sc_time` remain independent domains; no synchronized global-clock claim. Functional profile and
+  tested timed async progress are verified.
 - `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
   extension.
 - QWP-1..4 QEMU-side integration work packages are not implemented; new SystemC groups are not guest-visible.

@@ -37,5 +37,7 @@ qtest and gate; none exists on the remote yet. New SystemC groups are not guest-
   legacy v4.x busaccess layout; `master_id` in the busaccess body is the DMA routing key, not a CPU identity.
 - QEMU stamps busaccess packets with `qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - clk_base` and replies to
   `RP_CMD_SYNC`; it does not initiate sync requests in the current implementation.
-- Cosim top constructs `remoteport_tlm` with `blocking_socket=true` and default loosely-timed synchronizer;
-  see `docs/architecture/qemu-systemc-time-sync.md` for the measured async-worker limitation.
+- Cosim top constructs `remoteport_tlm` with `blocking_socket=false` and the default loosely-timed
+  synchronizer so SystemC workers can progress while QEMU runs guest code; see
+  `docs/architecture/qemu-systemc-time-sync.md` for the measured async-worker progress evidence and clock
+  independence limits.

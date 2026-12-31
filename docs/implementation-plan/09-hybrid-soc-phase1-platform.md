@@ -1,0 +1,157 @@
+# Hybrid SoC Phase 1 — Platform skeleton and configuration
+
+Status: planned (blocked until Phase 0 docs and rebuilt-QEMU evidence are accepted)
+Depends on: Phase 0 (`08-hybrid-soc-phase0-feasibility.md`) acceptance; baseline 45704fc + hybrid audit
+Controlling spec: `promts/autovsoc_hybrid_soc_hw_spec_v1.0.md` §16 Phase 1, §15.2–15.3, Appendix B
+
+## Goal
+
+Establish the composition root and validated static platform model without implementing new accelerator IP:
+
+- typed compact configuration + presets + validation + dump;
+- immutable SoC address map (actual QEMU/legacy bases, overlap/range checks);
+- unique device, logical-master/StreamID, clock, reset, power and IRQ registries;
+- processor-domain backend abstraction with capability manifest (descriptive only; no fake execution);
+- composition-only `AutoVSocTop` wiring existing legacy devices through current adapters;
+- tests, docs/traceability; keep all existing ABI/tests/QEMU qtests green.
+
+## Decisions inherited from Phase 0
+
+- **Memory mode = `qemu_direct`**: CPU RAM traffic bypasses SystemC; SystemC DMA remains RemotePort-backed via
+  `RemoteMemory`/`MasterSecureMemory`. No SystemC memory target/DRAM model in Phase 1.
+- **Legacy ABI frozen**: device IDs 1..6/20/90/500, MMIO bases/sizes, register offsets, IRQ wires 0..7, reset
+  device IDs 1..6, DMA routing keys 0/2/3 and Functional profile behavior remain exact.
+- **Address map source of truth**: QEMU `include/hw/arm/autovsoc/autovsoc-v1.h` + legacy `DeviceMap`; do not adopt
+  spec §7 proposed windows where they conflict (see `07-hybrid-soc-overview.md` §4).
+- **Namespace separation**: `logical_master_id` (spec 0..14), `stream_id` (e.g. ISP 0x010, LDC 0x011) and
+  `qemu_remote_port_master_id` (legacy 0/2/3) are separate fields/tables.
+- **No duplicate timing/ownership**: no new fabric/SMMU/memory model; existing per-IP timing remains until Phase 3.
+- **No vendor CPU claims**: ProcessorDomain descriptors carry exact QEMU TCG model names and documented gaps
+  (A720AE/R52/M85 caveats, M85 PACBTI/caches, flat SRAM vs TCM).
+
+## Proposed design
+
+### Configuration and presets
+
+- Extend `SocConfig` with compact-profile fields mirroring spec §15.3: `platform_preset`, `cpu_domains`
+  (app/sail/security/scp backend/arch/model/cores), `memory` (dram_bytes/controller_count/channels/banks),
+  `fabric` (mode/max_burst_bytes/max_outstanding/queue_depth/arbiter), `smmu` (profile/page_size),
+  `video` (camera_inputs/max_width/max_height/fps), `npu` (lanes/local_sram), `trace` (enabled/filters).
+  Keep existing `profile`, `dma_chunk`, IP limits and `from_env()` backward compatible.
+- Presets: `compact` (default), `video_validation`, `fabric_stress`, `security_validation`; optional
+  `reference_scale`. `configs/*.json` + small strict JSON-subset parser (no new external dependency) or generated
+  C++ config; effective config deterministic and dumpable.
+- `--dump-config`, `--dump-device-map`, `--dump-master-map` options (preserve `autovsoc-cosim <socket>` launch).
+
+### Registries
+
+- `SocAddressMap`: immutable after elaboration; region `{name, base, size, kind(ROM/RAM/MMIO/DEVICE/PERIPH),
+  owner, access, master?}`; 40-bit width; alignment/range/overflow validation; overlap rejection. Seed legacy
+  regions from `DeviceMap` and validate against QEMU header constants; include actual QEMU-native regions as
+  QEMU-owned entries so overlap with new SystemC regions is caught (e.g. GPEX ECAM vs proposed System SRAM).
+- `DeviceRegistry`: unique device IDs/names/base/size; legacy entries from `DeviceMap`; ownership field
+  (qemu/systemc/shared-contract) with one owner; validates target decode uniqueness.
+- `DmaMasterRegistry` (extend existing): add spec §4.2 logical master/stream table with unique IDs and StreamIDs;
+  keep legacy lookup API (`find_dma_master("system"/"isp"/"ldc")` → qemu_master_id 0/2/3) and explicit
+  `qemu_remote_port_master_id` field; reject duplicate logical IDs/StreamIDs and unknown names.
+- `ClockDomainRegistry`: 9 domains from spec §9.1 (metadata/defaults; no `sc_clock`/pin gating yet); validation
+  unique names, non-negative periods, declared domain per timed IP.
+- `PowerDomainRegistry`: `VDD`, `VDD_NPU`, `VDD_SAIL`, `VDD_SCP`; states `ON/RETENTION/OFF/TRANSITION/FAULT`;
+  transition table/validation; Phase 1 is state registry only (no IP power gating yet).
+- `ResetController` extension: add reset-domain registry (`RESET_POR/APP/VIDEO/NPU/SECURITY/SAIL/SCP/HSIO/DDR`)
+  with callback registration and generation-safe semantics; keep legacy device-id `reset_module(1..6)` API and
+  tests unchanged.
+- `IrqRouter`: IRQ source registry (`source_id/name/target_domain/vector/level/edge/latch`) seeded with current
+  8 legacy wires dev 500 order; validation unique IDs/targets; no GIC reimplementation.
+- `ProcessorDomain` abstraction (`include/bridge/processor_domain.h`): `backend_kind` (`Qemu`/`ISS`/`FunctionalAgent`),
+  arch profile, model name, core count, reset vector/boot image, memory/interrupt/debug bindings, capability
+  manifest (architecture/extensions/ID registers/unsupported features). Registry contains APP/SAIL/SEC/SCP
+  descriptors from Phase 0 matrix; operations not supported by the current single-process QEMU backend return
+  explicit `UNSUPPORTED`/`NotImplemented`, never fake execution.
+
+### Composition
+
+- `include/platform/autovsoc_top.h`, `src/platform/autovsoc_top.cpp`: `AutoVSocTop` composition root holding
+  `SocConfig`, `SocAddressMap`, registries, processor-domain registry and legacy devices/adapters
+  (`RegTlmBridge`/`CtrlBridge`/`RemoteMemory` unchanged); `src/cosim_top.cpp` becomes thin `sc_main` preserving
+  the existing executable name/launch and default Functional behavior.
+- Configuration validation at startup (fail fast with deterministic diagnostic, exit non-zero):
+  - address map overlap, misalignment, >40-bit / wrap, zero size; MMIO overlap with RAM/ROM/other device;
+  - duplicate device/master/stream/clock/reset/power/IRQ IDs; unknown master/target;
+  - `dram.controller_count == 0`; invalid DRAM size/address map fit; invalid burst/beat/queue values;
+  - `cpu_domains.sail.backend=qemu` with unavailable model fails (current fork has `cortex-r52`, but check manifest);
+  - `fabric.profile=architectural_fabric` rejected while CPU memory mode is `qemu_direct`;
+  - power-off/clock state admission rules as registry policy (skeleton).
+- Preserve legacy ABI: `DeviceMap` legacy entries and `RegTlmBridge` bases still exact; existing six proxies and
+  IRQ/reset wiring unchanged.
+
+## Files
+
+**New (cosim repo):**
+
+```text
+include/common/soc_types.h
+include/infrastructure/soc_address_map.h      src/infrastructure/soc_address_map.cpp
+include/infrastructure/device_registry.h      src/infrastructure/device_registry.cpp
+include/infrastructure/clock_domain_registry.h src/infrastructure/clock_domain_registry.cpp
+include/infrastructure/power_domain_registry.h src/infrastructure/power_domain_registry.cpp
+include/infrastructure/irq_router.h           src/infrastructure/irq_router.cpp
+include/infrastructure/soc_config_loader.h    src/infrastructure/soc_config_loader.cpp
+include/bridge/processor_domain.h             src/bridge/processor_domain.cpp
+include/platform/autovsoc_top.h               src/platform/autovsoc_top.cpp
+configs/compact.json
+configs/video_validation.json
+configs/fabric_stress.json
+configs/security_validation.json
+tests/platform/test_platform.cpp
+```
+
+**Modified:**
+
+```text
+include/infrastructure/soc_config.h / src/infrastructure/soc_config.cpp
+include/common/dma_master_registry.h
+include/infrastructure/reset_controller.h / src/infrastructure/reset_controller.cpp
+include/infrastructure/clock_domains.h
+include/infrastructure/device_map.h
+src/cosim_top.cpp                 # thin sc_main; preserves launch/ABI
+Makefile                          # new sources, test_platform target/.d
+README.md / docs/README.md / docs/architecture/*.md / docs/verification/requirements-to-tests.md
+```
+
+**No removal; no legacy ABI/header changes; no new IP models.**
+
+## Tests
+
+`build/test_platform` (added to `make test` and `.d` includes):
+
+- Config: preset load/validation; env override; deterministic dump; rejects negative/trailing values, invalid
+  burst/beat/queue/DRAM sizes, `controller_count=0`, unknown enum values.
+- Address map: legacy regions match `DeviceMap`/QEMU constants; overlap/alignment/40-bit/overflow rejects;
+  GPEX ECAM/System SRAM conflict detection; unmapped lookup returns defined error.
+- Registries: unique device/logical-master/StreamID/clock/reset/power/IRQ IDs; duplicate/unknown reject; legacy
+  `system`/`isp`/`ldc` qemu mapping 0/2/3 preserved; StreamID/legacy ID not aliased.
+- Reset/clock/power/IRQ registries: legacy reset IDs 1..6 callbacks unchanged; domain reset callbacks fire in
+  order; power transition table valid; 8 legacy IRQ wires mapped unchanged.
+- ProcessorDomain: 4 domains with expected model/arch/backend/core counts; capability manifest includes TCG
+  caveats; unsupported control returns explicit error (no fake execution).
+- AutoVSocTop: startup rejects invalid config; dump output stable; legacy `DeviceMap`/bridge wiring regression.
+
+Existing gates: `make clean && make -j4`, 5 existing test binaries, QEMU 37/37 qtests (rebuilt QEMU from Phase 0).
+
+## Acceptance gate
+
+- Clean build; all existing and new tests pass; QEMU 37/37 pass; legacy ABI bases/IDs/wires unchanged.
+- Startup validation rejects every Appendix B invalid case; effective config deterministic/dumpable.
+- Phase 0 docs updated with Phase 1 results/limitations; no Phase 2 memory/fabric/SMMU implementation started.
+- Stop after Phase 1 for architecture review; Phase 2 entry criteria: Phase 1 green, `qemu_direct` manifest
+  recorded, Phase 0/1 docs accepted, decision on MemoryService/QemuRamBackend ownership.
+
+## Risks
+
+- Address-map conflicts (legacy vs proposed) could tempt a new map; explicitly do not move existing QEMU bases.
+- Config JSON parser complexity: keep strict subset or generated C++ to avoid new dependency scope.
+- ProcessorDomain control may be mistaken for actual multi-process control; keep descriptive/manifest-only and
+  return explicit unsupported errors.
+- QEMU native device ownership (CSI/DPU/OTP/GIC/PL080/etc.) must not be duplicated by new SystemC registries;
+  Phase 1 only lists them as QEMU-owned entries.

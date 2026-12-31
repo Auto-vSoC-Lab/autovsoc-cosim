@@ -1,0 +1,93 @@
+# Hybrid SoC Phase 0 — Feasibility and architecture freeze
+
+Status: audit complete (2026-12-31); in-repo documentation deliverables and rebuilt-QEMU evidence pending
+Depends on: `07-hybrid-soc-overview.md` audit; no source code changes in this phase
+Controlling spec: `promts/autovsoc_hybrid_soc_hw_spec_v1.0.md` §16 Phase 0 / §22
+
+## Goal
+
+Close the risks that could invalidate the hybrid QEMU+SystemC design before any Phase 1 source edits:
+prove the actual QEMU CPU backends and memory paths, freeze the ownership/bridge contract, and document
+CPU/memory limitations honestly.
+
+## Baseline facts already established by the audit
+
+- cosim branch `feature/ip-centric-ip-subsystems` @ `45704fca9535826d14c42fcc9ae25e5304a937b2`, clean,
+  identical to `origin`.
+- QEMU source `/home/duoq/autovsoc-src` @ `2187f4bf45...` (`v11.2.0-369-g2187f4bf45`, branch
+  `feature/autovsoc-v1`, clean).
+- QEMU build binary reports `v11.2.0-368-gb39a05ad79-dirty` (built 16:51, source HEAD commit 16:58) — stale/dirty
+  provenance; rebuild required.
+- `autovsoc-v1` machine has 2× `cortex-a720ae`, 2× `cortex-r52`, 2× `cortex-m85` (1 SCP + 1 Security) in one
+  QEMU process; `machine-init` and `cpu-probe` qtests pass on the existing build.
+- CPU instruction fetch/data accesses go directly to QEMU MemoryRegions (`machine->ram` at `0x8000_0000`);
+  no CPU RAM/fetch interception into SystemC exists. Remote-Port is MMIO proxies + SystemC-initiated memory only.
+- Spec §7 proposed address map overlaps current QEMU devices (sysctrl/UART/PL080/CAN/GIC/SMMU/DPU/GPEX/SRAM);
+  current QEMU/legacy map must win unless an explicit migration is approved.
+
+## Tasks
+
+1. **QEMU provenance / rebuild**
+   - Rebuild QEMU from `/home/duoq/autovsoc-src` HEAD `2187f4bf45` into `/home/duoq/autovsoc-build`
+     (existing Meson/Ninja build); capture command, exit code, `qemu-system-aarch64 --version` and binary timestamp.
+   - Verify `--version` reports source HEAD (`g2187f4bf45`), not `gb39a05ad79-dirty`; record SystemC/GCC versions
+     (`2.3.4-Accellera`, GCC 13.3.0).
+   - Rerun `autovsoc-v1-test -p .../machine-init -p .../cpu-probe` and the 6 SystemC qtests + full 37 qtest suite
+     with the freshly built QEMU and fresh `AUTOVSOC_SC_BIN`.
+2. **CPU feasibility evidence**
+   - Record `-cpu help` available models relevant to domains (`cortex-a720ae`, `cortex-r52`, `cortex-m85`,
+     plus A72/R5/R5F/N2 as reference only).
+   - Record QOM CPU types, MPIDR/affinity, CPU views and result of `machine-init`/`cpu-probe`; document
+     source-verified caveats:
+     - A720AE TCG model, hardcoded ID regs, `SCTLR_EL3` copied from A710, PMUv3p5 vs PMUv3p7, SVE 128-bit;
+     - R52 TCG model in fork (not R5 substitute); no DCLS hardware;
+     - M85 PACBTI unsupported (no-PACBTI reported), caches not implemented, flat 1 MiB SRAM vs 64+64 KiB TCM target.
+3. **Memory-path evidence / decision**
+   - Document all paths: CPU fetch/load/store (QEMU direct RAM/MemoryRegion), CPU MMIO to six SystemC proxies,
+     CPU MMIO to QEMU-native devices, SystemC DMA master 0/2/3 via Remote-Port dev 20, QEMU-side DMA fabric/SMMU
+     routing, IRQ wires, reset/control.
+   - Confirm no QEMU CPU memory-interception hook exists; record why `cpu_data_bridge`/`all_access_bridge` require a
+     future QEMU/TLM memory-backend prototype (TCG RAM pointers, DMI, TB invalidation, atomics/exclusives, ordering).
+   - Freeze decision **D0**: Phase 0/1 memory mode = `qemu_direct`; CPU RAM traffic is explicitly bypassed and
+     documented. `architectural_fabric` is gated, not claimed.
+4. **Ownership / address-map freeze**
+   - Produce current-vs-target ownership matrix for every subsystem group in spec Appendix A.
+   - Record exact legacy DeviceMap/QEMU bases; record §7 conflicts; Phase 1 will derive `SocAddressMap` from actual
+     QEMU constants + legacy `DeviceMap`, not from the proposed table verbatim.
+   - Record namespace separation: `logical_master_id` vs `stream_id` vs `qemu_remote_port_master_id`.
+5. **Documentation deliverables (in `autovsoc-cosim/docs/`)**
+   - Add `docs/architecture/cpu-backend-matrix.md` — CPU models, IDs/features, probe evidence, limitations,
+     capability-manifest fields, QEMU revision/build provenance.
+   - Add `docs/architecture/qemu-systemc-boundary.md` — ownership, all memory/bridge paths, `qemu_direct` decision,
+     CPU bypass statement, existing-proxy ABI.
+   - Add `docs/architecture/ownership-matrix.md` — full current-vs-target ownership table (spec Appendix A mapping).
+   - Add `docs/verification/phase0-feasibility-report.md` — commands, exit codes, test counts, exact QEMU binary
+     version/commit, release-manifest fields (Appendix C template).
+   - Update `docs/README.md`, `docs/architecture/overview.md`, `docs/architecture/limitations.md`,
+     `docs/verification/requirements-to-tests.md` only where needed to reference the new Phase 0 docs.
+6. **No QEMU source changes in Phase 0**
+   - Use existing qtests as MMIO/IRQ/DMA smoke evidence (`secure-systemc-smoke`, `secure-systemc-full`,
+     `video-systemc`, `video-systemc-pipeline`, `all-systemc`, `machine-init`, `cpu-probe`).
+   - If a new QEMU-side smoke test is later required, track it as a separate QEMU-fork change with its own commit;
+     do not edit QEMU as part of this cosim phase.
+
+## Acceptance gate
+
+- Rebuilt QEMU binary version matches source HEAD `2187f4bf45`; commands/output captured in the feasibility report.
+- `machine-init`, `cpu-probe`, all six SystemC qtests and full 37/37 qtests pass on the rebuilt QEMU + fresh
+  `build/autovsoc-cosim`.
+- CPU capability matrix records exact supported/unsupported features (no A720AE/R52/M85 vendor-fidelity claim, no
+  cycle accuracy, no coherency claim).
+- Boundary doc explicitly states CPU RAM traffic bypasses SystemC in `qemu_direct`; no architectural-fabric claim.
+- Ownership matrix and address-map conflict table recorded; legacy ABI/DeviceMap unchanged.
+- No code edits in Phase 0; docs committed separately from Phase 1 code.
+
+## Risks / TBDs to carry forward
+
+- QEMU source/binary mismatch (must resolve via rebuild).
+- Address-map conflicts between spec §7 and actual QEMU machine.
+- Vendor-specific TRM data (A720AE/R52/M85 exact features, R-Car X5H map/frequencies) remains `TBD-TRM`.
+- CPU memory interception requires future QEMU/TLM prototype; `architectural_fabric` entry gate not met.
+- M85 TCM layout (64+64 KiB vs current flat 1 MiB SRAM) and security SRAM ownership TBD.
+- QEMU-native device migration to SystemC (CSI/DPU/OTP/GIC/PL080/etc.) creates duplicate-owner risk; Phase 1 only
+  adds registries/config, no migration.

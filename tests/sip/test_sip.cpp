@@ -9,10 +9,10 @@
 #include <string>
 #include <vector>
 
-#include "secure_mem.h"
-#include "crypto_engine.h"
-#include "hsm_module.h"
-#include "bootctrl_module.h"
+#include "common/secure_mem.h"
+#include "ips/sip/engines/crypto_engine.h"
+#include "ips/sip/sip_ip.h"
+#include "devices/bootctrl_module.h"
 #include "common/trace.h"
 
 using namespace autovsoc;

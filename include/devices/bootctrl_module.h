@@ -2,9 +2,9 @@
 #include <systemc>
 #include <cstdint>
 #include <cstddef>
-#include "secure_mem.h"
-#include "hsm_module.h"
-#include "secdebug_module.h"
+#include "common/secure_mem.h"
+#include "ips/sip/sip_ip.h"
+#include "devices/secdebug_module.h"
 
 namespace autovsoc {
 

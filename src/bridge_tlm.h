@@ -8,8 +8,8 @@
 #include <cstring>
 #include <functional>
 
-#include "secure_mem.h"
-#include "bootctrl_module.h"
+#include "common/secure_mem.h"
+#include "devices/bootctrl_module.h"
 #include "common/ip_timing.h"
 #include "tlm-extensions/genattr.h"
 

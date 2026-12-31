@@ -34,19 +34,25 @@ See `../architecture/overview.md` for the full layer diagram. Summary:
 **Added:**
 
 - `include/common/`: `dma_channel.h`, `dma_master_registry.h`, `ip_state.h`,
-  `ip_timing.h`, `irq_controller.h`, `register_access.h`, `trace.h`
+  `ip_timing.h`, `irq_controller.h`, `register_access.h`, `trace.h`,
+  `secure_mem.h`
 - `include/infrastructure/`: `clock_domains.h`, `device_map.h`,
   `reset_controller.h`, `soc_config.h`
+- `include/devices/`: `trng_module.h`, `secdebug_module.h`, `bootctrl_module.h`
 - `include/ips/isp/`: `isp_ip.h`, `isp_pipeline.h`, `isp_registers.h`, `isp_stage.h`
 - `include/ips/ldc/`: `ldc_ip.h`, `ldc_registers.h`, `ldc_coordinate.h`,
   `ldc_interpolation.h`
 - `include/ips/sip/`: `sip_ip.h`, `sip_registers.h`, `sip_scheduler.h`,
-  `key_vault.h`, `engines/{sha,aes,hmac,ecdsa}_hardware_engine.h`
-- `src/common/trace.cpp`, `src/infrastructure/{soc_config,reset_controller}.cpp`
+  `key_vault.h`, `engines/{sha,aes,hmac,ecdsa}_hardware_engine.h`,
+  `engines/{crypto,sha,aes,ecdsa}_engine.h`, `engines/engine_result.h`
+- `include/legacy/`: thin compatibility wrappers for moved header names
+- `src/common/trace.cpp`, `src/infrastructure/{soc_config,reset_controller}.cpp`,
+  `src/devices/bootctrl_module.cpp`
 - `src/ips/isp/{isp_ip,isp_pipeline,isp_registers}.cpp`
 - `src/ips/ldc/{ldc_ip,ldc_registers}.cpp`
 - `src/ips/sip/{sip_ip,sip_registers,sip_scheduler,key_vault}.cpp`,
-  `src/ips/sip/engines/{sha,aes,hmac,ecdsa}_hardware_engine.cpp`
+  `src/ips/sip/engines/{crypto_engine,sha_hardware_engine,aes_hardware_engine,
+  hmac_hardware_engine,ecdsa_hardware_engine}.cpp`
 - `tests/common/test_common.cpp`, `tests/isp/test_isp.cpp`,
   `tests/ldc/test_ldc.cpp`, `tests/sip/test_sip.cpp`
 - `docs/architecture/{overview,transport-and-dma,limitations}.md`,

@@ -39,16 +39,14 @@ non-production test mode.
 ```text
 include/
   common/          reusable IP helpers (job state/generation, timing, registers,
-                   IRQ controller, DMA channel, master registry, trace)
+                   IRQ controller, DMA channel, master registry, trace, secure_mem)
   infrastructure/  SocConfig, clock-domain config, ResetController, DeviceMap
-  ips/             ISP, LDC and SIP subsystems (registers, stages/engines, IP classes)
-  hsm_module.h     compatibility wrapper -> ips/sip/sip_ip.h
-  isp_module.h     compatibility wrapper -> ips/isp/isp_ip.h
-  ldc_module.h     compatibility wrapper -> ips/ldc/ldc_ip.h
-  key_vault.h      compatibility wrapper -> ips/sip/key_vault.h
-  trng_module.h, secdebug_module.h, bootctrl_module.h, secure_mem.h, crypto_engine.h, ...
+  devices/         separate devices: TRNG, SecDebug, BootCtrl
+  ips/             ISP, LDC and SIP subsystems; sip/engines/ crypto backends
+  legacy/          thin compatibility wrappers for moved header names
+                   (build adds -Iinclude/legacy)
 src/
-  common/ infrastructure/ ips/   implementations of the above
+  common/ infrastructure/ devices/ ips/   implementations of the above
   bridge_tlm.h     QEMU/Remote-Port adapter (RegTlmBridge, CtrlBridge,
                    RemoteMemory, MasterSecureMemory, RemoteOtp)
   cosim_top.cpp    composition/binding only

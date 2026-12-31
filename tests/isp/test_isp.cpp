@@ -3,8 +3,8 @@
 #include <cstring>
 #include <vector>
 
-#include "secure_mem.h"
-#include "isp_module.h"
+#include "common/secure_mem.h"
+#include "ips/isp/isp_ip.h"
 #include "common/trace.h"
 
 using namespace autovsoc;

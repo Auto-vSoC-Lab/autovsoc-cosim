@@ -2,8 +2,8 @@
 #include <systemc>
 #include <cstdint>
 #include <cstddef>
-#include "engine_result.h"
-#include "crypto_engine.h"
+#include "ips/sip/engines/engine_result.h"
+#include "ips/sip/engines/crypto_engine.h"
 
 namespace autovsoc {
 

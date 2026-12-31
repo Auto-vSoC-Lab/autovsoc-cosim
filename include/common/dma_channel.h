@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <cstddef>
 
-#include "secure_mem.h"
+#include "common/secure_mem.h"
 #include "common/ip_timing.h"
 
 namespace autovsoc {

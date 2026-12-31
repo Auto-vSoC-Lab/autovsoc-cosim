@@ -59,9 +59,10 @@ BootctrlModule (+ RemoteOtp) — header-inline/synchronous as before.
 
 | Baseline (Phase 0) | Final (2026-12-31) |
 |---|---|
-| Inline `IspModule` (`include/isp_module.h`) | `include/ips/isp/{isp_registers,isp_stage,isp_pipeline,isp_ip}.h`, `src/ips/isp/*.cpp`; `include/isp_module.h` compatibility wrapper |
-| Inline `LdcModule` (`include/ldc_module.h`) | `include/ips/ldc/{ldc_registers,ldc_coordinate,ldc_interpolation,ldc_ip}.h`, `src/ips/ldc/*.cpp`; `include/ldc_module.h` wrapper |
-| `HsmModule` + `KeyVault` (`include/hsm_module.h`, `src/hsm_module.cpp`, `src/key_vault.cpp`) | `include/ips/sip/{sip_registers,sip_scheduler,key_vault,sip_ip}.h`, `include/ips/sip/engines/*.h`, `src/ips/sip/*.cpp`, `src/ips/sip/engines/*.cpp`; `include/hsm_module.h` and `include/key_vault.h` wrappers |
+| Inline `IspModule` (`include/isp_module.h`) | `include/ips/isp/{isp_registers,isp_stage,isp_pipeline,isp_ip}.h`, `src/ips/isp/*.cpp`; `include/legacy/isp_module.h` compatibility wrapper |
+| Inline `LdcModule` (`include/ldc_module.h`) | `include/ips/ldc/{ldc_registers,ldc_coordinate,ldc_interpolation,ldc_ip}.h`, `src/ips/ldc/*.cpp`; `include/legacy/ldc_module.h` wrapper |
+| `HsmModule` + `KeyVault` (`include/hsm_module.h`, `src/hsm_module.cpp`, `src/key_vault.cpp`) | `include/ips/sip/{sip_registers,sip_scheduler,key_vault,sip_ip}.h`, `include/ips/sip/engines/*.h`, `src/ips/sip/*.cpp`, `src/ips/sip/engines/*.cpp`; `include/legacy/hsm_module.h` and `include/legacy/key_vault.h` wrappers |
+| Flat crypto/device/common headers at `include/*.h` | `include/ips/sip/engines/crypto_engine.h` (+ sha/aes/ecdsa/engine_result), `include/common/secure_mem.h`, `include/devices/{trng,secdebug,bootctrl}_module.h`; old names available as `include/legacy/*` wrappers (`-Iinclude/legacy`) |
 | Monolithic `src/bridge_tlm.h` | Hardened adapter header (validation, little-endian, delay, OTP failure propagation) |
 | `src/cosim_top.cpp` with literals | Composition/binding using `SocConfig`, `DeviceMap`, `DmaMasterRegistry`, `ResetController`, `TraceSink`, `on_irq_change` callbacks |
 | No common helpers | `include/common/*`, `include/infrastructure/*`, `src/common/*`, `src/infrastructure/*` |

@@ -14,9 +14,9 @@
 #include "remote-port-tlm-wires.h"
 
 #include "bridge_tlm.h"
-#include "trng_module.h"
-#include "secdebug_module.h"
-#include "bootctrl_module.h"
+#include "devices/trng_module.h"
+#include "devices/secdebug_module.h"
+#include "devices/bootctrl_module.h"
 #include "ips/isp/isp_ip.h"
 #include "ips/ldc/ldc_ip.h"
 #include "ips/sip/sip_ip.h"

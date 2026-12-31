@@ -7,12 +7,12 @@
 #include <cstring>
 #include <vector>
 
-#include "secure_mem.h"
-#include "crypto_engine.h"
-#include "hsm_module.h"
-#include "trng_module.h"
-#include "secdebug_module.h"
-#include "bootctrl_module.h"
+#include "common/secure_mem.h"
+#include "ips/sip/engines/crypto_engine.h"
+#include "ips/sip/sip_ip.h"
+#include "devices/trng_module.h"
+#include "devices/secdebug_module.h"
+#include "devices/bootctrl_module.h"
 #include "bridge_tlm.h"
 
 using namespace autovsoc;

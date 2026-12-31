@@ -4,8 +4,8 @@
 #include <cstring>
 #include <vector>
 
-#include "secure_mem.h"
-#include "ldc_module.h"
+#include "common/secure_mem.h"
+#include "ips/ldc/ldc_ip.h"
 #include "common/trace.h"
 
 using namespace autovsoc;

@@ -9,17 +9,17 @@ CC ?= gcc
 
 CXXFLAGS ?= -std=c++17 -O2 -g -Wall -Wextra \
 	-Wno-deprecated-declarations -MMD -MP \
-	-Iinclude -Isrc -I$(LIBRP) -I$(LIBSC)
+	-Iinclude -Iinclude/legacy -Isrc -I$(LIBRP) -I$(LIBSC)
 CFLAGS ?= -O2 -g -I$(LIBRP) -I$(LIBSC)
 LDLIBS ?= -lsystemc -lssl -lcrypto -lpthread
 
 CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/infrastructure/*.cpp) \
+	$(wildcard src/devices/*.cpp) \
 	$(wildcard src/ips/isp/*.cpp) \
 	$(wildcard src/ips/ldc/*.cpp) \
 	$(wildcard src/ips/sip/*.cpp) \
-	$(wildcard src/ips/sip/engines/*.cpp) \
-	src/bootctrl_module.cpp src/crypto_engine.cpp
+	$(wildcard src/ips/sip/engines/*.cpp)
 COSIM_SRCS := src/cosim_top.cpp
 
 RP_C := remote-port-proto.c remote-port-sk.c safeio.c

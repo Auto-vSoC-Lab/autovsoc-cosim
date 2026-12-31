@@ -1,5 +1,5 @@
-#include "bootctrl_module.h"
-#include "crypto_engine.h"
+#include "devices/bootctrl_module.h"
+#include "ips/sip/engines/crypto_engine.h"
 #include <cstring>
 #include <vector>
 

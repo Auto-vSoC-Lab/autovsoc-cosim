@@ -2,14 +2,15 @@
 #include <systemc>
 #include <cstdint>
 #include <cstddef>
-#include "engine_result.h"
-#include "crypto_engine.h"
+#include "ips/sip/engines/engine_result.h"
+#include "ips/sip/engines/crypto_engine.h"
 
 namespace autovsoc {
 
 // SHA-256 accelerator engine model (vetted OpenSSL primitive inside).
 // block_latency is a modelling assumption, not silicon timing.
-struct ShaEngine : sc_core::sc_module {
+class ShaEngine : public sc_core::sc_module {
+public:
     sc_core::sc_time block_latency;
 
     explicit ShaEngine(sc_core::sc_module_name nm,

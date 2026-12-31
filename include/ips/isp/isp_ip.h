@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <functional>
 
-#include "secure_mem.h"
+#include "common/secure_mem.h"
 #include "common/ip_state.h"
 #include "common/ip_timing.h"
 #include "common/irq_controller.h"

@@ -53,6 +53,7 @@ TEST_BINS += $(BUILD)/test_platform $(BUILD)/test_manifest_drift
 TEST_BINS += $(BUILD)/test_memory
 TEST_BINS += $(BUILD)/test_fabric
 TEST_BINS += $(BUILD)/test_smmu
+TEST_BINS += $(BUILD)/test_dram
 
 all: $(BIN)
 
@@ -97,6 +98,9 @@ $(BUILD)/test_fabric.o: tests/fabric/test_fabric.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_smmu.o: tests/smmu/test_smmu.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_dram.o: tests/memory/test_dram.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
@@ -144,6 +148,9 @@ $(BUILD)/test_fabric: $(CORE_OBJS) $(BUILD)/test_fabric.o
 $(BUILD)/test_smmu: $(CORE_OBJS) $(BUILD)/test_smmu.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
+$(BUILD)/test_dram: $(CORE_OBJS) $(BUILD)/test_dram.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -161,6 +168,7 @@ endif
 	$(BUILD)/test_memory
 	$(BUILD)/test_fabric
 	$(BUILD)/test_smmu
+	$(BUILD)/test_dram
 
 check-manifests:
 	python3 tools/socmap_gen.py --check
@@ -175,6 +183,6 @@ clean:
 -include $(BUILD)/test_common.d $(BUILD)/test_secure.d $(BUILD)/test_isp.d \
 	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d $(BUILD)/test_platform.d \
 	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d $(BUILD)/test_fabric.d \
-	$(BUILD)/test_smmu.d
+	$(BUILD)/test_smmu.d $(BUILD)/test_dram.d
 
 .PHONY: all test check-manifests deps clean

@@ -14,18 +14,34 @@
 #include "remote-port-tlm-wires.h"
 
 #include "bridge_tlm.h"
-#include "hsm_module.h"
-#include "trng_module.h"
-#include "secdebug_module.h"
-#include "bootctrl_module.h"
-#include "isp_module.h"
-#include "ldc_module.h"
+#include "devices/trng_module.h"
+#include "devices/secdebug_module.h"
+#include "devices/bootctrl_module.h"
+#include "ips/isp/isp_ip.h"
+#include "ips/ldc/ldc_ip.h"
+#include "ips/sip/sip_ip.h"
+#include "common/dma_master_registry.h"
+#include "common/trace.h"
+#include "infrastructure/device_map.h"
+#include "infrastructure/reset_controller.h"
+#include "infrastructure/soc_config.h"
 
 using namespace sc_core;
+using namespace autovsoc;
+
+namespace {
+uint16_t master_id_for(const char *name)
+{
+    const DmaMasterConfig *m = find_dma_master(name);
+    return m ? m->qemu_master_id : 0;
+}
+} // namespace
 
 struct AutoVSocCosimTop : sc_module {
     SC_HAS_PROCESS(AutoVSocCosimTop);
 
+    SocConfig cfg_;
+    TraceSink trace_;
     std::string sk_descr_;
     sc_signal<bool> rst;
     remoteport_tlm rp;
@@ -41,24 +57,29 @@ struct AutoVSocCosimTop : sc_module {
     RemoteMemory sysmem;
     MasterSecureMemory isp_mem;
     MasterSecureMemory ldc_mem;
-    autovsoc::HsmModule hsm;
-    autovsoc::TrngModule trng;
-    autovsoc::SecdebugModule secdebug;
+    HsmModule hsm;
+    TrngModule trng;
+    SecdebugModule secdebug;
     RemoteOtp otp;
-    autovsoc::BootctrlModule bootctrl;
-    autovsoc::IspModule isp;
-    autovsoc::LdcModule ldc;
-    RegTlmBridge<autovsoc::HsmModule> br_hsm;
-    RegTlmBridge<autovsoc::TrngModule> br_trng;
-    RegTlmBridge<autovsoc::SecdebugModule> br_secdebug;
-    RegTlmBridge<autovsoc::BootctrlModule> br_bootctrl;
-    RegTlmBridge<autovsoc::IspModule> br_isp;
-    RegTlmBridge<autovsoc::LdcModule> br_ldc;
+    BootctrlModule bootctrl;
+    IspModule isp;
+    LdcModule ldc;
+    RegTlmBridge<HsmModule> br_hsm;
+    RegTlmBridge<TrngModule> br_trng;
+    RegTlmBridge<SecdebugModule> br_secdebug;
+    RegTlmBridge<BootctrlModule> br_bootctrl;
+    RegTlmBridge<IspModule> br_isp;
+    RegTlmBridge<LdcModule> br_ldc;
     CtrlBridge br_ctrl;
-    sc_vector<sc_signal<bool>> irq_lines;
+    ResetController reset_ctl_;
+    // IRQ lines are written from MMIO access, reset and timed worker
+    // completion contexts, so multiple SystemC writers are allowed.
+    sc_vector<sc_signal<bool, sc_core::SC_MANY_WRITERS>> irq_lines;
 
     AutoVSocCosimTop(sc_module_name nm, const char *sock_path)
         : sc_module(nm),
+          cfg_(SocConfig::from_env()),
+          trace_(cfg_.trace_enabled),
           sk_descr_(std::string("unix:") + sock_path),
           rst("rst"),
           rp("rp", -1, sk_descr_.c_str(), nullptr, true),
@@ -71,29 +92,38 @@ struct AutoVSocCosimTop : sc_module {
           mm_ldc("mm_ldc"),
           mm_ctrl("mm_ctrl"),
           wires("wires", RP_IRQ_NUM, 0, true),
-          sysmem("sysmem", 0),
-          isp_mem(&sysmem, 2),
-          ldc_mem(&sysmem, 3),
-          hsm("hsm", &sysmem),
+          sysmem("sysmem", master_id_for("system")),
+          isp_mem(&sysmem, master_id_for("isp")),
+          ldc_mem(&sysmem, master_id_for("ldc")),
+          hsm("hsm", &sysmem, &cfg_.sip, &trace_),
           trng("trng"),
           secdebug("secdebug"),
           otp(&sysmem),
           bootctrl("bootctrl", &sysmem, &hsm, &secdebug, &otp),
-          isp("isp", &isp_mem),
-          ldc("ldc", &ldc_mem),
-          br_hsm("br_hsm", &hsm, 0x24000000ULL, 0x1000,
-                 [this]() { update_irqs(); }),
-          br_trng("br_trng", &trng, 0x24200000ULL, 0x1000,
-                  [this]() { update_irqs(); }),
-          br_secdebug("br_secdebug", &secdebug, 0x24300000ULL, 0x1000,
-                      [this]() { update_irqs(); }),
-          br_bootctrl("br_bootctrl", &bootctrl, 0x10008000ULL, 0x1000,
-                      [this]() { update_irqs(); }),
-          br_isp("br_isp", &isp, 0x22100000ULL, 0x1000,
-                 [this]() { update_irqs(); }),
-          br_ldc("br_ldc", &ldc, 0x22200000ULL, 0x1000,
-                 [this]() { update_irqs(); }),
-          br_ctrl("br_ctrl", [this](uint32_t id) { reset_module(id); }),
+          isp("isp", &isp_mem, &cfg_.isp, &trace_),
+          ldc("ldc", &ldc_mem, &cfg_.ldc, &trace_),
+          br_hsm("br_hsm", &hsm, device_mmio_base(RP_DEV_HSM),
+                 device_mmio_size(RP_DEV_HSM),
+                 [this]() { update_irqs(); }, &cfg_.sip),
+          br_trng("br_trng", &trng, device_mmio_base(RP_DEV_TRNG),
+                  device_mmio_size(RP_DEV_TRNG),
+                  [this]() { update_irqs(); }, &cfg_.soc),
+          br_secdebug("br_secdebug", &secdebug,
+                      device_mmio_base(RP_DEV_SECDEBUG),
+                      device_mmio_size(RP_DEV_SECDEBUG),
+                      [this]() { update_irqs(); }, &cfg_.soc),
+          br_bootctrl("br_bootctrl", &bootctrl,
+                      device_mmio_base(RP_DEV_BOOTCTRL),
+                      device_mmio_size(RP_DEV_BOOTCTRL),
+                      [this]() { update_irqs(); }, &cfg_.soc),
+          br_isp("br_isp", &isp, device_mmio_base(RP_DEV_ISP),
+                 device_mmio_size(RP_DEV_ISP),
+                 [this]() { update_irqs(); }, &cfg_.isp),
+          br_ldc("br_ldc", &ldc, device_mmio_base(RP_DEV_LDC),
+                 device_mmio_size(RP_DEV_LDC),
+                 [this]() { update_irqs(); }, &cfg_.ldc),
+          br_ctrl("br_ctrl",
+                  [this](uint32_t id) { reset_ctl_.reset_module(id); }),
           irq_lines("irq_lines", RP_IRQ_NUM)
     {
         rp.rst(rst);
@@ -119,12 +149,45 @@ struct AutoVSocCosimTop : sc_module {
         for (unsigned int i = 0; i < RP_IRQ_NUM; i++) {
             wires.wires_in[i](irq_lines[i]);
         }
+
+        /* Simulation profile and model resource limits from SocConfig. */
+        isp.set_profile(cfg_.profile);
+        isp.set_limits(cfg_.isp_max_dim, cfg_.isp_max_stride,
+                       cfg_.isp_max_frame_bytes, cfg_.isp_max_pixels);
+        isp.set_dma_chunk(cfg_.dma_chunk);
+        ldc.set_profile(cfg_.profile);
+        ldc.set_limits(cfg_.ldc_max_dim, cfg_.ldc_max_stride,
+                       cfg_.ldc_max_frame_bytes);
+        ldc.set_dma_chunk(cfg_.dma_chunk);
+        hsm.set_profile(cfg_.profile);
+        hsm.set_max_buf(cfg_.sip_max_buf);
+        hsm.set_dma_chunk(cfg_.dma_chunk);
+
+        /* Initial reset before IRQ callbacks are attached (elaboration-time
+           reset must not write SystemC signals). */
         hsm.reset();
         trng.reset();
         secdebug.reset();
         bootctrl.reset();
         isp.reset();
         ldc.reset();
+
+        /* Event-driven IRQ wire refresh on completion/error/W1C/reset. */
+        hsm.on_irq_change = [this]() { update_irqs(); };
+        isp.on_irq_change = [this]() { update_irqs(); };
+        ldc.on_irq_change = [this]() { update_irqs(); };
+
+        /* Reset distribution via ResetController (RP_DEV_CTRL device ids). */
+        reset_ctl_.set_on_reset([this](uint32_t) { update_irqs(); });
+        reset_ctl_.register_device(RP_DEV_HSM, [this]() { hsm.reset(); });
+        reset_ctl_.register_device(RP_DEV_TRNG, [this]() { trng.reset(); });
+        reset_ctl_.register_device(RP_DEV_SECDEBUG,
+                                   [this]() { secdebug.reset(); });
+        reset_ctl_.register_device(RP_DEV_BOOTCTRL,
+                                   [this]() { bootctrl.reset(); });
+        reset_ctl_.register_device(RP_DEV_ISP, [this]() { isp.reset(); });
+        reset_ctl_.register_device(RP_DEV_LDC, [this]() { ldc.reset(); });
+
         SC_THREAD(reset_thread);
     }
 
@@ -142,20 +205,12 @@ struct AutoVSocCosimTop : sc_module {
 
     void reset_module(uint32_t id)
     {
-        switch (id) {
-        case RP_DEV_HSM: hsm.reset(); break;
-        case RP_DEV_TRNG: trng.reset(); break;
-        case RP_DEV_SECDEBUG: secdebug.reset(); break;
-        case RP_DEV_BOOTCTRL: bootctrl.reset(); break;
-        case RP_DEV_ISP: isp.reset(); break;
-        case RP_DEV_LDC: ldc.reset(); break;
-        default: return;
-        }
-        update_irqs();
+        reset_ctl_.reset_module(id);
     }
 
     void reset_thread()
     {
+        update_irqs();
         rst.write(true);
         wait(10, SC_NS);
         rst.write(false);

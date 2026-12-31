@@ -1,5 +1,5 @@
 # Auto-vSoC v1 SystemC TLM co-simulation backend
-# Builds autovsoc-cosim (secure + ISP/LDC + remote-port bridge) and test_secure.
+# Builds autovsoc-cosim and standalone unit/IP test binaries.
 
 LIBSC ?= third_party/libsystemctlm-soc
 LIBRP ?= $(LIBSC)/libremote-port
@@ -8,13 +8,18 @@ CXX ?= g++
 CC ?= gcc
 
 CXXFLAGS ?= -std=c++17 -O2 -g -Wall -Wextra \
-	-Wno-deprecated-declarations \
-	-Iinclude -Isrc -I$(LIBRP) -I$(LIBSC)
+	-Wno-deprecated-declarations -MMD -MP \
+	-Iinclude -Iinclude/legacy -Isrc -I$(LIBRP) -I$(LIBSC)
 CFLAGS ?= -O2 -g -I$(LIBRP) -I$(LIBSC)
 LDLIBS ?= -lsystemc -lssl -lcrypto -lpthread
 
-SECURE_SRCS := src/bootctrl_module.cpp src/crypto_engine.cpp \
-	src/hsm_module.cpp src/key_vault.cpp
+CORE_SRCS := $(wildcard src/common/*.cpp) \
+	$(wildcard src/infrastructure/*.cpp) \
+	$(wildcard src/devices/*.cpp) \
+	$(wildcard src/ips/isp/*.cpp) \
+	$(wildcard src/ips/ldc/*.cpp) \
+	$(wildcard src/ips/sip/*.cpp) \
+	$(wildcard src/ips/sip/engines/*.cpp)
 COSIM_SRCS := src/cosim_top.cpp
 
 RP_C := remote-port-proto.c remote-port-sk.c safeio.c
@@ -22,24 +27,53 @@ RP_CC := remote-port-tlm.cc remote-port-tlm-memory-master.cc \
 	remote-port-tlm-memory-slave.cc remote-port-tlm-wires.cc \
 	remote-port-tlm-ats.cc
 
-COSIM_OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(COSIM_SRCS))
-SECURE_OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SECURE_SRCS))
+CORE_OBJS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(CORE_SRCS))
+COSIM_OBJS := $(patsubst src/%.cpp,$(BUILD)/obj/%.o,$(COSIM_SRCS))
 RP_OBJS := $(patsubst %.c,$(BUILD)/rp_%.o,$(RP_C)) \
 	$(patsubst %.cc,$(BUILD)/rp_%.o,$(RP_CC))
 
 BIN := $(BUILD)/autovsoc-cosim
-TEST_BIN := $(BUILD)/test_secure
+
+TEST_BINS := $(BUILD)/test_common $(BUILD)/test_secure
+ifneq ($(wildcard tests/isp/test_isp.cpp),)
+TEST_BINS += $(BUILD)/test_isp
+endif
+ifneq ($(wildcard tests/ldc/test_ldc.cpp),)
+TEST_BINS += $(BUILD)/test_ldc
+endif
+ifneq ($(wildcard tests/sip/test_sip.cpp),)
+TEST_BINS += $(BUILD)/test_sip
+endif
 
 all: $(BIN)
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/%.o: src/%.cpp | $(BUILD)
+$(BUILD)/obj/%.o: src/%.cpp | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_common.o: tests/common/test_common.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_secure.o: tests/test_secure.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+ifneq ($(wildcard tests/isp/test_isp.cpp),)
+$(BUILD)/test_isp.o: tests/isp/test_isp.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+endif
+
+ifneq ($(wildcard tests/ldc/test_ldc.cpp),)
+$(BUILD)/test_ldc.o: tests/ldc/test_ldc.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+endif
+
+ifneq ($(wildcard tests/sip/test_sip.cpp),)
+$(BUILD)/test_sip.o: tests/sip/test_sip.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+endif
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -47,19 +81,51 @@ $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
 $(BUILD)/rp_%.o: $(LIBRP)/%.cc | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BIN): $(COSIM_OBJS) $(SECURE_OBJS) $(RP_OBJS)
+$(BIN): $(COSIM_OBJS) $(CORE_OBJS) $(RP_OBJS)
 	$(CXX) $^ -o $@ $(LDLIBS)
 
-$(TEST_BIN): $(SECURE_OBJS) $(BUILD)/test_secure.o
+$(BUILD)/test_common: $(CORE_OBJS) $(BUILD)/test_common.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
-test: $(BIN) $(TEST_BIN)
-	$(TEST_BIN)
+$(BUILD)/test_secure: $(CORE_OBJS) $(BUILD)/test_secure.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
+ifneq ($(wildcard tests/isp/test_isp.cpp),)
+$(BUILD)/test_isp: $(CORE_OBJS) $(BUILD)/test_isp.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+endif
+
+ifneq ($(wildcard tests/ldc/test_ldc.cpp),)
+$(BUILD)/test_ldc: $(CORE_OBJS) $(BUILD)/test_ldc.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+endif
+
+ifneq ($(wildcard tests/sip/test_sip.cpp),)
+$(BUILD)/test_sip: $(CORE_OBJS) $(BUILD)/test_sip.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+endif
+
+test: $(BIN) $(TEST_BINS)
+	$(BUILD)/test_common
+	$(BUILD)/test_secure
+ifneq ($(wildcard tests/isp/test_isp.cpp),)
+	$(BUILD)/test_isp
+endif
+ifneq ($(wildcard tests/ldc/test_ldc.cpp),)
+	$(BUILD)/test_ldc
+endif
+ifneq ($(wildcard tests/sip/test_sip.cpp),)
+	$(BUILD)/test_sip
+endif
 
 deps:
 	git submodule update --init --depth 1 third_party/libsystemctlm-soc
 
 clean:
 	rm -rf $(BUILD)
+
+-include $(CORE_OBJS:.o=.d) $(COSIM_OBJS:.o=.d) $(RP_OBJS:.o=.d)
+-include $(BUILD)/test_common.d $(BUILD)/test_secure.d $(BUILD)/test_isp.d \
+	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d
 
 .PHONY: all test deps clean

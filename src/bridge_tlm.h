@@ -8,8 +8,9 @@
 #include <cstring>
 #include <functional>
 
-#include "secure_mem.h"
-#include "bootctrl_module.h"
+#include "common/secure_mem.h"
+#include "devices/bootctrl_module.h"
+#include "common/ip_timing.h"
 #include "tlm-extensions/genattr.h"
 
 // Remote-port wire/device numbers must match
@@ -35,6 +36,22 @@ enum {
     RP_IRQ_NUM = 8,
 };
 
+inline uint32_t bridge_load_le32(const unsigned char *p)
+{
+    return static_cast<uint32_t>(p[0]) |
+           (static_cast<uint32_t>(p[1]) << 8) |
+           (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+inline void bridge_store_le32(unsigned char *p, uint32_t v)
+{
+    p[0] = static_cast<unsigned char>(v & 0xffu);
+    p[1] = static_cast<unsigned char>((v >> 8) & 0xffu);
+    p[2] = static_cast<unsigned char>((v >> 16) & 0xffu);
+    p[3] = static_cast<unsigned char>((v >> 24) & 0xffu);
+}
+
 // Adapts a 32-bit register-model module to a TLM target socket. QEMU proxy
 // accesses are forwarded as 4-byte aligned bus accesses.
 template <typename REGMOD>
@@ -44,11 +61,13 @@ struct RegTlmBridge : sc_core::sc_module {
     uint64_t base;
     uint64_t size;
     std::function<void()> on_access;
+    const autovsoc::TimingParams *timing;
 
     RegTlmBridge(sc_core::sc_module_name nm, REGMOD *r, uint64_t b,
-                 uint64_t sz, std::function<void()> cb = nullptr)
+                 uint64_t sz, std::function<void()> cb = nullptr,
+                 const autovsoc::TimingParams *t = nullptr)
         : sc_core::sc_module(nm), sk("sk"), reg(r), base(b), size(sz),
-          on_access(std::move(cb))
+          on_access(std::move(cb)), timing(t)
     {
         sk.register_b_transport(this, &RegTlmBridge::b_transport);
     }
@@ -58,26 +77,44 @@ struct RegTlmBridge : sc_core::sc_module {
         uint64_t addr = trans.get_address();
         unsigned int len = trans.get_data_length();
         unsigned char *data = trans.get_data_ptr();
+        tlm::tlm_command cmd = trans.get_command();
 
-        if (!reg || len != 4 || (addr & 3u) || addr < base ||
-            addr + len > base + size) {
+        if (cmd != tlm::TLM_READ_COMMAND && cmd != tlm::TLM_WRITE_COMMAND) {
+            trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
+            return;
+        }
+        if (!reg || len != 4 || data == nullptr) {
+            trans.set_response_status(tlm::TLM_GENERIC_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_byte_enable_ptr() != nullptr ||
+            trans.get_byte_enable_length() != 0) {
+            trans.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_streaming_width() != 0 &&
+            trans.get_streaming_width() != len) {
+            trans.set_response_status(tlm::TLM_BURST_ERROR_RESPONSE);
+            return;
+        }
+        if ((addr & 3u) || size < len || addr < base ||
+            (addr - base) > (size - len)) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return;
         }
         uint32_t off = static_cast<uint32_t>(addr - base);
-        if (trans.is_read()) {
+        if (cmd == tlm::TLM_READ_COMMAND) {
             uint32_t v = reg->read_reg(off);
-            std::memcpy(data, &v, 4);
-        } else if (trans.is_write()) {
-            uint32_t v;
-            std::memcpy(&v, data, 4);
+            bridge_store_le32(data, v);
+        } else {
+            uint32_t v = bridge_load_le32(data);
             reg->write_reg(off, v);
         }
         trans.set_response_status(tlm::TLM_OK_RESPONSE);
         if (on_access) {
             on_access();
         }
-        delay += sc_core::SC_ZERO_TIME;
+        delay += autovsoc::ns_delay(timing ? timing->reg_access_ns : 0.0);
     }
 };
 
@@ -97,8 +134,21 @@ public:
     {
         uint64_t addr = trans.get_address();
 
-        if (!trans.is_write() || trans.get_data_length() != 4 ||
-            addr == 0 || addr >= 256) {
+        if (!trans.is_write()) {
+            trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_byte_enable_ptr() != nullptr ||
+            trans.get_byte_enable_length() != 0) {
+            trans.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_streaming_width() != 0 &&
+            trans.get_streaming_width() != trans.get_data_length()) {
+            trans.set_response_status(tlm::TLM_BURST_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_data_length() != 4 || addr == 0 || addr >= 256) {
             trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
             return;
         }
@@ -149,6 +199,14 @@ private:
     {
         uint8_t *p = static_cast<uint8_t *>(buf);
         const size_t chunk = 4096;
+
+        if (len == 0) {
+            return true;
+        }
+        if (buf == nullptr || addr > 0x100000000ULL ||
+            (uint64_t)len > 0x100000000ULL - addr) {
+            return false;
+        }
 
         while (len) {
             size_t n = std::min(len, chunk);
@@ -213,28 +271,35 @@ class RemoteOtp : public autovsoc::OtpTarget {
 public:
     explicit RemoteOtp(autovsoc::SecureMemory *m) : mem_(m) {}
 
-    uint32_t read_word(unsigned idx) override
+    bool read_word(unsigned idx, uint32_t *val) override
     {
         uint32_t v = idx;
 
-        if (!mem_->write(0x24100004u, &v, 4)) {
-            return 0;
+        if (!mem_ || !mem_->write(0x24100004u, &v, 4)) {
+            return false;
         }
         if (!mem_->read(0x24100000u, &v, 4)) {
-            return 0;
+            return false;
         }
-        return v;
+        if (val) {
+            *val = v;
+        }
+        return true;
     }
 
-    void or_bits(unsigned idx, uint32_t bits) override
+    bool or_bits(unsigned idx, uint32_t bits) override
     {
         uint32_t v = bits;
 
-        mem_->write(0x24100000u, &v, 4);
+        if (!mem_ || !mem_->write(0x24100000u, &v, 4)) {
+            return false;
+        }
         v = idx;
-        mem_->write(0x24100004u, &v, 4);
+        if (!mem_->write(0x24100004u, &v, 4)) {
+            return false;
+        }
         v = 1;
-        mem_->write(0x24100008u, &v, 4);
+        return mem_->write(0x24100008u, &v, 4);
     }
 
 private:

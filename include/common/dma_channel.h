@@ -64,6 +64,21 @@ public:
         return xfer(addr, const_cast<void *>(buf), len, true);
     }
 
+    // Subtraction-based range validation in the 32-bit guest address space.
+    // Avoids overflow-prone addr + len arithmetic for large lengths (e.g.
+    // SIZE_MAX/UINT64_MAX).
+    static bool range_ok(uint64_t addr, uint64_t len)
+    {
+        constexpr uint64_t kLimit = 0x100000000ULL;
+        if (addr >= kLimit) {
+            return false;
+        }
+        if (len > kLimit - addr) {
+            return false;
+        }
+        return true;
+    }
+
 private:
     DmaResult xfer(uint32_t addr, void *buf, size_t len, bool is_write)
     {
@@ -79,8 +94,7 @@ private:
             r.error = DmaError::NullBuffer;
             return r;
         }
-        if (static_cast<uint64_t>(addr) + static_cast<uint64_t>(len) >
-            0x100000000ULL) {
+        if (!range_ok(addr, len)) {
             r.error = DmaError::RangeError;
             return r;
         }

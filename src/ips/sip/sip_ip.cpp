@@ -1,7 +1,7 @@
 #include "ips/sip/sip_ip.h"
 
+#include "common/secure_buffer.h"
 #include "ips/sip/engines/crypto_engine.h"
-#include <openssl/crypto.h>
 #include <cstring>
 #include <vector>
 
@@ -13,17 +13,6 @@ const TimingParams &zero_timing()
     static const TimingParams kZero;
     return kZero;
 }
-
-struct CleanseGuard {
-    void *ptr;
-    size_t len;
-    ~CleanseGuard()
-    {
-        if (ptr && len) {
-            OPENSSL_cleanse(ptr, len);
-        }
-    }
-};
 
 bool fits_32bit(uint64_t end)
 {
@@ -147,13 +136,12 @@ bool HsmModule::hmac_boot(unsigned slot, const uint8_t *msg, size_t len,
         sched_.state() == IpJobState::Busy) {
         return false;
     }
-    uint8_t key[KeyVault::kMaxKey];
-    CleanseGuard key_guard{key, sizeof(key)};
+    SecureBuffer key(KeyVault::kMaxKey);
     size_t klen = 0;
-    if (!kv_.get(slot, key, &klen)) {
+    if (!kv_.get(slot, key.data(), &klen)) {
         return false;
     }
-    return CryptoEngine::hmac_sha256(key, klen, msg, len, out);
+    return CryptoEngine::hmac_sha256(key.data(), klen, msg, len, out);
 }
 
 HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
@@ -166,10 +154,99 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
     uint64_t read_bytes = 0;
     uint64_t write_bytes = 0;
     double work_units = 0;
-    std::vector<uint8_t> out_data;
-    const uint32_t out_addr = ctx.dest_addr;
 
     auto cancelled = [&]() { return ExecResult{0, true}; };
+
+    // Phase 1: validation and command-specific read/write size planning.
+    switch (cmd) {
+    case AUTOVSOC_SEC_HSM_CMD_LOAD_KEY:
+        if (slot >= KeyVault::kSlots) {
+            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
+        } else if (len == 0 || len > KeyVault::kMaxKey) {
+            rc = AUTOVSOC_SEC_RES_BAD_LEN;
+        } else {
+            read_bytes = len;
+            work_units = 1;
+        }
+        break;
+    case AUTOVSOC_SEC_HSM_CMD_SHA256:
+        if (len == 0 || len > max_buf_) {
+            rc = AUTOVSOC_SEC_RES_BAD_LEN;
+        } else {
+            read_bytes = len;
+            write_bytes = 32;
+            work_units = len;
+        }
+        break;
+    case AUTOVSOC_SEC_HSM_CMD_HMAC_SHA256:
+        if (slot >= KeyVault::kSlots || !kv_.valid(slot)) {
+            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
+        } else if (len == 0 || len > max_buf_) {
+            rc = AUTOVSOC_SEC_RES_BAD_LEN;
+        } else {
+            read_bytes = len;
+            write_bytes = 32;
+            work_units = len;
+        }
+        break;
+    case AUTOVSOC_SEC_HSM_CMD_AES_CTR_ENC:
+    case AUTOVSOC_SEC_HSM_CMD_AES_CTR_DEC: {
+        if (slot >= KeyVault::kSlots || !kv_.valid(slot)) {
+            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
+        } else {
+            const size_t klen = kv_.length(slot);
+            if (klen != 16 && klen != 32) {
+                rc = AUTOVSOC_SEC_RES_BAD_LEN;
+            } else if (len == 0 || len > max_buf_) {
+                rc = AUTOVSOC_SEC_RES_BAD_LEN;
+            } else if (!fits_32bit(static_cast<uint64_t>(ctx.src_addr) +
+                                   len) ||
+                       !fits_32bit(static_cast<uint64_t>(ctx.src_addr) + len +
+                                   16u) ||
+                       !fits_32bit(static_cast<uint64_t>(ctx.dest_addr) +
+                                   len)) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            } else {
+                read_bytes = static_cast<uint64_t>(len) + 16u;
+                write_bytes = len;
+                work_units = len;
+            }
+        }
+        break;
+    }
+    case AUTOVSOC_SEC_HSM_CMD_AES_CMAC:
+        if (slot >= KeyVault::kSlots || !kv_.valid(slot)) {
+            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
+        } else {
+            const size_t klen = kv_.length(slot);
+            if (klen != 16 && klen != 32) {
+                rc = AUTOVSOC_SEC_RES_BAD_LEN;
+            } else if (len > max_buf_) {
+                rc = AUTOVSOC_SEC_RES_BAD_LEN;
+            } else {
+                read_bytes = len;
+                write_bytes = 16;
+                work_units = len;
+            }
+        }
+        break;
+    case AUTOVSOC_SEC_HSM_CMD_ECDSA_P256_VERIFY:
+        if (!ecdsa_.supported()) {
+            rc = AUTOVSOC_SEC_RES_UNSUPP;
+        } else if (slot >= KeyVault::kSlots || !kv_.valid(slot) ||
+                   kv_.length(slot) != 64) {
+            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
+        } else if (len != 96) {
+            rc = AUTOVSOC_SEC_RES_BAD_LEN;
+        } else {
+            read_bytes = 96;
+            work_units = 96;
+        }
+        break;
+    default:
+        rc = AUTOVSOC_SEC_RES_BAD_CMD;
+        break;
+    }
 
     if (timed) {
         const sc_core::sc_time d = ns_delay(tp.setup_ns);
@@ -181,178 +258,23 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
         }
     }
 
-    // DMA delay is modeled once by the IP timing model (DmaChannel is
-    // constructed without a timing pointer).
-    DmaChannel dma(mem, dma_chunk_);
-    auto read_ok = [&](uint32_t addr, void *dst, size_t n) -> bool {
-        if (n == 0) {
-            return true;
-        }
-        DmaResult r = dma.read(addr, dst, n);
-        if (r.ok()) {
-            read_bytes += n;
-        }
-        return r.ok();
-    };
+    SecureBuffer out_data;
+    SecureBuffer key_data;
+    const uint32_t out_addr = ctx.dest_addr;
 
-    uint8_t key[KeyVault::kMaxKey];
-    CleanseGuard key_guard{key, sizeof(key)};
-
-    switch (cmd) {
-    case AUTOVSOC_SEC_HSM_CMD_LOAD_KEY: {
-        if (slot >= KeyVault::kSlots) {
-            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
-            break;
-        }
-        if (len == 0 || len > KeyVault::kMaxKey) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        std::vector<uint8_t> k(len);
-        bool ok = read_ok(ctx.src_addr, k.data(), len) &&
-                  kv_.load(slot, k.data(), len);
-        OPENSSL_cleanse(k.data(), k.size());
-        rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
-        work_units = 1;
-        break;
-    }
-    case AUTOVSOC_SEC_HSM_CMD_SHA256: {
-        if (len == 0 || len > max_buf_) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        std::vector<uint8_t> src(len);
-        out_data.resize(32);
-        bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  sha_.compute(src.data(), len, out_data.data());
-        rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
-        work_units = len;
-        break;
-    }
-    case AUTOVSOC_SEC_HSM_CMD_HMAC_SHA256: {
-        if (slot >= KeyVault::kSlots || !kv_.valid(slot)) {
-            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
-            break;
-        }
-        if (len == 0 || len > max_buf_) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        size_t klen = 0;
-        kv_.get(slot, key, &klen);
-        std::vector<uint8_t> src(len);
-        out_data.resize(32);
-        bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  hmac_.hmac(key, klen, src.data(), len, out_data.data());
-        rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
-        work_units = len;
-        break;
-    }
-    case AUTOVSOC_SEC_HSM_CMD_AES_CTR_ENC:
-    case AUTOVSOC_SEC_HSM_CMD_AES_CTR_DEC: {
-        if (slot >= KeyVault::kSlots || !kv_.valid(slot)) {
-            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
-            break;
-        }
-        const size_t klen = kv_.length(slot);
-        if (klen != 16 && klen != 32) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        if (len == 0 || len > max_buf_) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        if (!fits_32bit(static_cast<uint64_t>(ctx.src_addr) + len) ||
-            !fits_32bit(static_cast<uint64_t>(ctx.src_addr) + len + 16u) ||
-            !fits_32bit(static_cast<uint64_t>(ctx.dest_addr) + len)) {
-            rc = AUTOVSOC_SEC_RES_CRYPTO;
-            break;
-        }
-        kv_.get(slot, key, nullptr);
-        uint8_t iv[16];
-        CleanseGuard iv_guard{iv, sizeof(iv)};
-        std::vector<uint8_t> src(len);
-        out_data.resize(len);
-        const uint32_t iv_addr = ctx.src_addr + len;
-        bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  read_ok(iv_addr, iv, sizeof(iv)) &&
-                  aes_.ctr(key, klen, iv, src.data(), out_data.data(), len);
-        rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
-        work_units = len;
-        break;
-    }
-    case AUTOVSOC_SEC_HSM_CMD_AES_CMAC: {
-        if (slot >= KeyVault::kSlots || !kv_.valid(slot)) {
-            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
-            break;
-        }
-        const size_t klen = kv_.length(slot);
-        if (klen != 16 && klen != 32) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        if (len > max_buf_) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        kv_.get(slot, key, nullptr);
-        std::vector<uint8_t> src(len ? len : 1);
-        out_data.resize(16);
-        bool ok = read_ok(ctx.src_addr, src.data(), len) &&
-                  aes_.cmac(key, klen, src.data(), len, out_data.data());
-        rc = ok ? AUTOVSOC_SEC_RES_OK : AUTOVSOC_SEC_RES_CRYPTO;
-        work_units = len;
-        break;
-    }
-    case AUTOVSOC_SEC_HSM_CMD_ECDSA_P256_VERIFY: {
-        if (!ecdsa_.supported()) {
-            rc = AUTOVSOC_SEC_RES_UNSUPP;
-            break;
-        }
-        if (slot >= KeyVault::kSlots || !kv_.valid(slot) ||
-            kv_.length(slot) != 64) {
-            rc = AUTOVSOC_SEC_RES_BAD_SLOT;
-            break;
-        }
-        if (len != 96) {
-            rc = AUTOVSOC_SEC_RES_BAD_LEN;
-            break;
-        }
-        uint8_t pub[64];
-        uint8_t buf[96];
-        kv_.get(slot, pub, nullptr);
-        if (!read_ok(ctx.src_addr, buf, sizeof(buf))) {
-            rc = AUTOVSOC_SEC_RES_CRYPTO;
-            break;
-        }
-        rc = ecdsa_.verify(pub, buf, buf + 32) ? AUTOVSOC_SEC_RES_OK
-                                                : AUTOVSOC_SEC_RES_VERIFY;
-        work_units = 96;
-        break;
-    }
-    default:
-        rc = AUTOVSOC_SEC_RES_BAD_CMD;
-        break;
-    }
-
-    if (rc != AUTOVSOC_SEC_RES_OK) {
-        out_data.clear();
-    }
-    if (!out_data.empty()) {
-        write_bytes = out_data.size();
-    }
-
-    // Timed profile: finish modeled read/processing/DMA-write latency before
-    // committing output bytes to guest memory. A reset during any modeled
-    // wait cancels the job without committing pending output.
-    if (timed) {
-        const sc_core::sc_time stages[] = {
-            dma_delay(read_bytes, tp),
-            stage_delay(work_units, tp),
-            dma_delay(write_bytes, tp),
+    if (rc == AUTOVSOC_SEC_RES_OK) {
+        DmaChannel dma(mem, dma_chunk_);
+        auto dma_read = [&](uint32_t addr, void *dst, size_t n) -> bool {
+            if (n == 0) {
+                return true;
+            }
+            return dma.read(addr, dst, n).ok();
         };
-        for (const sc_core::sc_time &d : stages) {
+
+        // Phase 2: modeled DMA-read latency before any guest read or Key
+        // Vault update.
+        if (timed) {
+            const sc_core::sc_time d = dma_delay(read_bytes, tp);
             if (d != sc_core::SC_ZERO_TIME) {
                 wait(d);
             }
@@ -360,12 +282,113 @@ HsmModule::ExecResult HsmModule::execute(const SipJobContext &ctx, bool timed)
                 return cancelled();
             }
         }
+
+        // Phase 3: DMA reads and functional processing into local buffers.
+        switch (cmd) {
+        case AUTOVSOC_SEC_HSM_CMD_LOAD_KEY:
+            key_data.resize(len);
+            if (!dma_read(ctx.src_addr, key_data.data(), len)) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
+            break;
+        case AUTOVSOC_SEC_HSM_CMD_SHA256: {
+            SecureBuffer src(len);
+            out_data.resize(32);
+            if (!dma_read(ctx.src_addr, src.data(), len) ||
+                !sha_.compute(src.data(), len, out_data.data())) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
+            break;
+        }
+        case AUTOVSOC_SEC_HSM_CMD_HMAC_SHA256: {
+            SecureBuffer key(KeyVault::kMaxKey);
+            size_t klen = 0;
+            kv_.get(slot, key.data(), &klen);
+            SecureBuffer src(len);
+            out_data.resize(32);
+            if (!dma_read(ctx.src_addr, src.data(), len) ||
+                !hmac_.hmac(key.data(), klen, src.data(), len,
+                            out_data.data())) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
+            break;
+        }
+        case AUTOVSOC_SEC_HSM_CMD_AES_CTR_ENC:
+        case AUTOVSOC_SEC_HSM_CMD_AES_CTR_DEC: {
+            const size_t klen = kv_.length(slot);
+            SecureBuffer key(KeyVault::kMaxKey);
+            kv_.get(slot, key.data(), nullptr);
+            SecureBuffer iv(16);
+            SecureBuffer src(len);
+            out_data.resize(len);
+            const uint32_t iv_addr = ctx.src_addr + len;
+            if (!dma_read(ctx.src_addr, src.data(), len) ||
+                !dma_read(iv_addr, iv.data(), iv.size()) ||
+                !aes_.ctr(key.data(), klen, iv.data(), src.data(),
+                          out_data.data(), len)) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
+            break;
+        }
+        case AUTOVSOC_SEC_HSM_CMD_AES_CMAC: {
+            const size_t klen = kv_.length(slot);
+            SecureBuffer key(KeyVault::kMaxKey);
+            kv_.get(slot, key.data(), nullptr);
+            SecureBuffer src(len ? len : 1);
+            out_data.resize(16);
+            if (!dma_read(ctx.src_addr, src.data(), len) ||
+                !aes_.cmac(key.data(), klen, src.data(), len,
+                           out_data.data())) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
+            break;
+        }
+        case AUTOVSOC_SEC_HSM_CMD_ECDSA_P256_VERIFY: {
+            SecureBuffer pub(64);
+            kv_.get(slot, pub.data(), nullptr);
+            SecureBuffer buf(96);
+            if (!dma_read(ctx.src_addr, buf.data(), buf.size())) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            } else {
+                rc = ecdsa_.verify(pub.data(), buf.data(), buf.data() + 32)
+                         ? AUTOVSOC_SEC_RES_OK
+                         : AUTOVSOC_SEC_RES_VERIFY;
+            }
+            break;
+        }
+        default:
+            break;
+        }
     }
 
-    if (rc == AUTOVSOC_SEC_RES_OK && !out_data.empty()) {
-        DmaResult wr = dma.write(out_addr, out_data.data(), out_data.size());
-        if (!wr.ok()) {
-            rc = AUTOVSOC_SEC_RES_CRYPTO;
+    if (rc == AUTOVSOC_SEC_RES_OK) {
+        // Phase 4: modeled processing latency and DMA-write latency before
+        // output/vault commit. A reset during any wait cancels before commit.
+        if (timed) {
+            const sc_core::sc_time stages[] = {
+                stage_delay(work_units, tp),
+                dma_delay(write_bytes, tp),
+            };
+            for (const sc_core::sc_time &d : stages) {
+                if (d != sc_core::SC_ZERO_TIME) {
+                    wait(d);
+                }
+                if (!sched_.current(ctx.generation)) {
+                    return cancelled();
+                }
+            }
+        }
+
+        // Phase 5: commit output / Key Vault update.
+        if (cmd == AUTOVSOC_SEC_HSM_CMD_LOAD_KEY) {
+            if (!kv_.load(slot, key_data.data(), len)) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
+        } else if (!out_data.empty()) {
+            DmaChannel dma(mem, dma_chunk_);
+            if (!dma.write(out_addr, out_data.data(), out_data.size()).ok()) {
+                rc = AUTOVSOC_SEC_RES_CRYPTO;
+            }
         }
     }
 

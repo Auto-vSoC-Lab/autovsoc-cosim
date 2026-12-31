@@ -150,6 +150,18 @@ Functional immediate read-after-write compatibility is exercised by the SystemC 
 - `DmaChannel` timing ownership clarified (IP owns timing; no double count).
 - Tests added for register descriptor metadata vs runtime behavior and env config
   validation in `test_common`; `DeviceMapEntry.rp_dev` duplicate field removed.
+- SIP timed stage ordering aligned with ISP/LDC: SETUP → DMA read latency → DMA read
+  → processing → processing latency → DMA write latency → commit/Key Vault update →
+  completion, with generation checks after every wait and source-mutation/reset-phase
+  tests; `LOAD_KEY` commits to the vault only after its modeled read/processing/write
+  phases.
+- `DmaChannel` range validation uses subtraction-based 32-bit boundary checks; tests
+  cover address 2^32, `UINT64_MAX`/`SIZE_MAX` lengths and exact boundaries.
+- Added `SecureBuffer` RAII cleanse utility (`include/common/secure_buffer.h`) used for
+  SIP key/IV/plaintext buffers; zeroization tests in `test_common`.
+- Register metadata represents SIP `COMMAND` as `WO_R` (write-only trigger with readback);
+  Makefile includes dependency files for all five test binaries; legacy include-path
+  migration documented in README and architecture overview.
 
 ## 9. Known limitations / TBDs
 

@@ -625,6 +625,142 @@ static void test_timed_commit_and_reset(HsmModule &timed, SimpleMemory &mem,
     CHECK(!timed.irq());
     CHECK(mem.read(scratch + 0x100, after, sizeof(after)));
     CHECK(std::memcmp(after, sha_abc, 32) == 0);
+
+    /* Case C: reset during modeled DMA-read latency -> no output commit. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.write_reg(0x2c, 1);
+    CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x18, scratch + 0x100);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_SHA256);
+    sc_core::sc_start(5, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x0c), 0u);
+    CHECK_EQ(timed.read_reg(0x28), 0u);
+    CHECK_EQ(timed.read_reg(0x2c), 0u);
+    CHECK(!timed.irq());
+    CHECK(mem.read(scratch + 0x100, after, sizeof(after)));
+    CHECK(std::memcmp(after, sentinel, sizeof(sentinel)) == 0);
+
+    /* Case D: reset during modeled processing latency -> no output commit. */
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.write_reg(0x2c, 1);
+    CHECK(mem.write(scratch + 0x100, sentinel, sizeof(sentinel)));
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x18, scratch + 0x100);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_SHA256);
+    sc_core::sc_start(11, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    CHECK_EQ(timed.read_reg(0x0c), 0u);
+    CHECK_EQ(timed.read_reg(0x28), 0u);
+    CHECK_EQ(timed.read_reg(0x2c), 0u);
+    CHECK(!timed.irq());
+    CHECK(mem.read(scratch + 0x100, after, sizeof(after)));
+    CHECK(std::memcmp(after, sentinel, sizeof(sentinel)) == 0);
+
+    /* Case E: reset during LOAD_KEY read latency cancels the pending vault
+       update (slot remains invalid after reset). */
+    uint8_t keya[16];
+    std::memset(keya, 0x33, sizeof(keya));
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    CHECK(mem.write(scratch, keya, sizeof(keya)));
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x1c, 16);
+    timed.write_reg(0x20, 2);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_LOAD_KEY);
+    sc_core::sc_start(5, sc_core::SC_NS);
+    timed.reset();
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Idle);
+    uint8_t mac[32];
+    CHECK(!timed.hmac_boot(2, (const uint8_t *)"abc", 3, mac));
+    timed.set_profile(SimProfile::Functional);
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x18, scratch + 0x100);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x20, 2);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_HMAC_SHA256);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_BAD_SLOT);
+}
+
+static void test_dma_read_mutation_timing(HsmModule &timed, SimpleMemory &mem,
+                                          const TimingParams &tp2)
+{
+    const uint32_t scratch = 0x80020000u;
+    const uint32_t msg_addr = scratch + 0x100;
+    const uint32_t dst_addr = scratch + 0x200;
+
+    /* SHA-256 source is read after the modeled DMA-read latency; mutating
+       the source during that latency changes the computed digest. */
+    uint8_t xyz_digest[32];
+    CHECK(CryptoEngine::sha256((const uint8_t *)"xyz", 3, xyz_digest));
+    CHECK(mem.write(scratch, (const uint8_t *)"abc", 3));
+    uint8_t sentinel[32];
+    std::memset(sentinel, 0xa5, sizeof(sentinel));
+    CHECK(mem.write(dst_addr, sentinel, sizeof(sentinel)));
+
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.write_reg(0x2c, 1);
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x18, dst_addr);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_SHA256);
+    sc_core::sc_start(5, sc_core::SC_NS);
+    CHECK(mem.write(scratch, (const uint8_t *)"xyz", 3));
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Done);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_OK);
+    uint8_t got[32];
+    CHECK(mem.read(dst_addr, got, sizeof(got)));
+    CHECK(std::memcmp(got, xyz_digest, 32) == 0);
+
+    /* LOAD_KEY reads the key after the modeled read latency; mutating the
+       key source during the latency loads the new key bytes. */
+    uint8_t key_a[16], key_b[16];
+    std::memset(key_a, 0x11, sizeof(key_a));
+    std::memset(key_b, 0x22, sizeof(key_b));
+    uint8_t expected_mac[32];
+    CHECK(CryptoEngine::hmac_sha256(key_b, sizeof(key_b),
+                                    (const uint8_t *)"abc", 3, expected_mac));
+    CHECK(mem.write(scratch, key_a, sizeof(key_a)));
+    CHECK(mem.write(msg_addr, (const uint8_t *)"abc", 3));
+
+    timed.reset();
+    timed.set_profile(SimProfile::Timed);
+    timed.set_timing(&tp2);
+    timed.write_reg(0x14, scratch);
+    timed.write_reg(0x1c, 16);
+    timed.write_reg(0x20, 1);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_LOAD_KEY);
+    sc_core::sc_start(5, sc_core::SC_NS);
+    CHECK(mem.write(scratch, key_b, sizeof(key_b)));
+    sc_core::sc_start(1, sc_core::SC_US);
+    CHECK(timed.state() == IpJobState::Done);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_OK);
+
+    timed.set_profile(SimProfile::Functional);
+    timed.write_reg(0x14, msg_addr);
+    timed.write_reg(0x18, dst_addr);
+    timed.write_reg(0x1c, 3);
+    timed.write_reg(0x20, 1);
+    timed.write_reg(0x10, AUTOVSOC_SEC_HSM_CMD_HMAC_SHA256);
+    CHECK_EQ(timed.read_reg(0x28), AUTOVSOC_SEC_RES_OK);
+    CHECK(mem.read(dst_addr, got, sizeof(got)));
+    CHECK(std::memcmp(got, expected_mac, 32) == 0);
 }
 
 int sc_main(int argc, char **argv)
@@ -668,6 +804,7 @@ int sc_main(int argc, char **argv)
     test_trace_no_key_bytes(hsm, mem);
     test_busy_and_reset(timed, timed_mem, tp);
     test_timed_commit_and_reset(timed, timed_mem, tp2);
+    test_dma_read_mutation_timing(timed, timed_mem, tp2);
 
     if (failures == 0) {
         std::printf("ALL SIP TESTS PASSED\n");

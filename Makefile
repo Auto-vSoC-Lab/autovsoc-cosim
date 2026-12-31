@@ -125,6 +125,7 @@ clean:
 	rm -rf $(BUILD)
 
 -include $(CORE_OBJS:.o=.d) $(COSIM_OBJS:.o=.d) $(RP_OBJS:.o=.d)
--include $(BUILD)/test_common.d $(BUILD)/test_secure.d
+-include $(BUILD)/test_common.d $(BUILD)/test_secure.d $(BUILD)/test_isp.d \
+	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d
 
 .PHONY: all test deps clean

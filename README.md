@@ -66,6 +66,29 @@ Documentation index and precedence: [`docs/README.md`](docs/README.md). Normativ
 register/ABI maps are in `docs/register-maps/`; internal IP specifications are in `docs/ip-specs/`;
 baseline evidence and traceability are in `docs/verification/`.
 
+### Legacy include paths (migration)
+
+Flat `include/*.h` headers were moved into `include/common/`, `include/devices/`, and
+`include/ips/**`. Thin compatibility wrappers with the old file names remain in
+`include/legacy/`; the Makefile adds `-Iinclude/legacy` so existing `#include "hsm_module.h"`,
+`#include "isp_module.h"`, `#include "ldc_module.h"`, `#include "key_vault.h"`,
+`#include "secure_mem.h"`, `#include "crypto_engine.h"`, `#include "sha_engine.h"`,
+`#include "aes_engine.h"`, `#include "ecdsa_engine.h"`, `#include "engine_result.h"`,
+`#include "trng_module.h"`, `#include "secdebug_module.h"` and `#include "bootctrl_module.h"`
+still compile. New code must include the canonical paths:
+
+| Old name | Canonical path |
+|---|---|
+| `hsm_module.h` | `ips/sip/sip_ip.h` |
+| `isp_module.h` / `ldc_module.h` | `ips/isp/isp_ip.h` / `ips/ldc/ldc_ip.h` |
+| `key_vault.h` | `ips/sip/key_vault.h` |
+| `secure_mem.h` | `common/secure_mem.h` |
+| `crypto_engine.h`, `sha_engine.h`, `aes_engine.h`, `ecdsa_engine.h`, `engine_result.h` | `ips/sip/engines/...` |
+| `trng_module.h`, `secdebug_module.h`, `bootctrl_module.h` | `devices/...` |
+
+External builds that include the legacy names must add `-Iinclude/legacy`; the wrappers are
+compatibility shims only and contain no implementation.
+
 ## Requirements
 
 - C++17 compiler (`g++`), `make`

@@ -9,6 +9,9 @@ namespace autovsoc {
 
 class SipRegisterBank {
 public:
+    // COMMAND (0x10) is represented as WO_R (write-only trigger with a
+    // retained readable value) in the descriptor table; guest-visible
+    // readback behavior is unchanged.
     static constexpr uint32_t kVersion = 0x00010000u;
     static constexpr uint32_t kIrqDone = 0;
     static constexpr uint32_t kIrqErr = 1;

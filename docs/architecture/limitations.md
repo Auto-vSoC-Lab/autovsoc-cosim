@@ -64,8 +64,9 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 ## SIP / security
 
 - Key Vault is a host-memory software model (16 slots, max 64-byte keys) with
-  `OPENSSL_cleanse` zeroization and RAII cleansing of temporary key buffers; no tamper
-  resistance or side-channel model.
+  `OPENSSL_cleanse` zeroization and RAII cleansing of temporary key/IV/plaintext buffers
+  (`SecureBuffer`); no tamper resistance or side-channel model, and no claim of silicon
+  security.
 - OpenSSL backend is not a hardware implementation. `CryptoEngine::ecdsa_supported()`
   returns `true` unconditionally in this build; capability bit 5 is always advertised.
   No capability-off path is implemented.

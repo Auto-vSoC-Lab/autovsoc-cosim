@@ -9,6 +9,7 @@
 #include "common/irq_controller.h"
 #include "common/dma_channel.h"
 #include "common/dma_master_registry.h"
+#include "common/secure_buffer.h"
 #include "common/trace.h"
 #include "infrastructure/soc_config.h"
 #include "infrastructure/clock_domains.h"
@@ -201,6 +202,16 @@ static void test_dma()
     r = ch.read(0xffffffffu, buf.data(), 4);
     CHECK(r.error == DmaError::RangeError);
 
+    /* Subtraction-based 32-bit boundary validation. */
+    CHECK(DmaChannel::range_ok(0, 0x100000000ULL));
+    CHECK(DmaChannel::range_ok(0xffffffffu, 1));
+    CHECK(!DmaChannel::range_ok(0xffffffffu, 2));
+    CHECK(!DmaChannel::range_ok(0x100000000ULL, 0));
+    CHECK(!DmaChannel::range_ok(0x100000000ULL, 1));
+    CHECK(!DmaChannel::range_ok(0, ~0ULL));
+    CHECK(!DmaChannel::range_ok(1, ~0ULL));
+    CHECK(!DmaChannel::range_ok(0, SIZE_MAX));
+
     r = ch.read(0, buf.data(), 4097);
     CHECK(r.ok());
     CHECK_EQ(r.bytes, 4097);
@@ -333,7 +344,7 @@ static void test_register_descriptors()
 
     d = SipRegisterBank::descriptors(n);
     CHECK_EQ(n, 15);
-    CHECK(find_register(d, n, 0x10)->access == RegisterAccess::WO);
+    CHECK(find_register(d, n, 0x10)->access == RegisterAccess::WO_R);
     CHECK(find_register(d, n, 0x28)->access == RegisterAccess::RO);
     CHECK(find_register(d, n, 0x34)->access == RegisterAccess::W1C);
     SipRegisterBank sip;
@@ -399,6 +410,36 @@ static void test_env_config()
     unset_env_all();
 }
 
+static void test_secure_buffer()
+{
+    SecureBuffer sb(16);
+    for (size_t i = 0; i < sb.size(); i++) {
+        sb[i] = 0x5a;
+    }
+    uint8_t *mem = sb.data();
+    CHECK_EQ(sb[0], 0x5a);
+    sb.clear();
+    CHECK(sb.empty());
+    CHECK(sb.data() == nullptr);
+    for (int i = 0; i < 16; i++) {
+        CHECK_EQ(mem[i], 0);
+    }
+
+    SecureBuffer sb2(8);
+    for (size_t i = 0; i < sb2.size(); i++) {
+        sb2[i] = 0xa5;
+    }
+    sb2.resize(4);
+    CHECK_EQ(sb2.size(), 4u);
+    CHECK_EQ(sb2[0], 0u);
+
+    SecureBuffer src(8);
+    src[0] = 0x3c;
+    SecureBuffer moved(std::move(src));
+    CHECK(src.empty());
+    CHECK_EQ(moved[0], 0x3c);
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -408,6 +449,7 @@ int sc_main(int argc, char **argv)
     test_misc();
     test_register_descriptors();
     test_env_config();
+    test_secure_buffer();
     if (failures == 0) {
         std::printf("ALL COMMON TESTS PASSED\n");
         return 0;

@@ -14,7 +14,9 @@ enum class IpJobState {
     Error
 };
 
-// Monotonic generation counter for reset/cancel safety.
+// Monotonic generation counter for reset/cancel safety. Reset bumps the
+// generation; workers check current() after every modeled wait before
+// committing output or publishing status/IRQ.
 struct IpGeneration {
     uint32_t gen = 0;
 

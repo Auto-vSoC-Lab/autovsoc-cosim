@@ -8,7 +8,7 @@ const RegisterDesc kDescriptors[] = {
     {0x04, "CAPABILITY", 0, RegisterAccess::RO, 0, false},
     {0x08, "CONTROL", 0, RegisterAccess::RW, 0xffffffffu, true},
     {0x0c, "STATUS", 0, RegisterAccess::RO, 0, false},
-    {0x10, "COMMAND", 0, RegisterAccess::WO, 0xffffffffu, true},
+    {0x10, "COMMAND", 0, RegisterAccess::WO_R, 0xffffffffu, true},
     {0x14, "SRC_ADDR", 0, RegisterAccess::RW, 0xffffffffu, false},
     {0x18, "DEST_ADDR", 0, RegisterAccess::RW, 0xffffffffu, false},
     {0x1c, "LENGTH", 0, RegisterAccess::RW, 0xffffffffu, false},

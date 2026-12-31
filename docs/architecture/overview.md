@@ -68,6 +68,15 @@ BootctrlModule (+ RemoteOtp) — header-inline/synchronous as before.
 | No common helpers | `include/common/*`, `include/infrastructure/*`, `src/common/*`, `src/infrastructure/*` |
 | `test_secure` only | `test_common`, `test_isp`, `test_ldc`, `test_sip`, `test_secure` |
 
+### Legacy include-path migration
+
+Old flat headers remain available only as thin wrappers in `include/legacy/` (Makefile adds
+`-Iinclude/legacy`): `hsm_module.h` → `ips/sip/sip_ip.h`, `isp_module.h`/`ldc_module.h` →
+`ips/{isp,ldc}/*_ip.h`, `key_vault.h` → `ips/sip/key_vault.h`, `secure_mem.h` →
+`common/secure_mem.h`, crypto engine headers → `ips/sip/engines/*`, and TRNG/SecDebug/BootCtrl →
+`devices/*`. New code includes canonical paths; external builds using legacy names must add
+`-Iinclude/legacy`.
+
 ## 3. Layer boundaries
 
 - IP (`include/ips/**`, `src/ips/**`), common (`include/common`, `src/common`) and

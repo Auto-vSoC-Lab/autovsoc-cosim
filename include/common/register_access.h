@@ -8,6 +8,7 @@ namespace autovsoc {
 enum class RegisterAccess {
     RO,
     WO,
+    WO_R,      // write-only trigger with a retained readable value (e.g. SIP COMMAND)
     RW,
     W1C,
     Reserved

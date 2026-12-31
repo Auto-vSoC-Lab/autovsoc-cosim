@@ -82,7 +82,7 @@ struct AutoVSocCosimTop : sc_module {
           trace_(cfg_.trace_enabled),
           sk_descr_(std::string("unix:") + sock_path),
           rst("rst"),
-          rp("rp", -1, sk_descr_.c_str(), nullptr, true),
+          rp("rp", -1, sk_descr_.c_str(), nullptr, false),
           mm_mem("mm_mem"),
           mm_hsm("mm_hsm"),
           mm_trng("mm_trng"),

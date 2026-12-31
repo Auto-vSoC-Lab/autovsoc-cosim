@@ -15,7 +15,8 @@ enum class DmaError {
     NullBuffer,
     RangeError,
     BusError,
-    ConfigError
+    ConfigError,
+    QueueFull
 };
 
 struct DmaResult {

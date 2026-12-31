@@ -18,6 +18,7 @@ CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/bridge/*.cpp) \
 	$(wildcard src/platform/*.cpp) \
 	$(wildcard src/memory/*.cpp) \
+	$(wildcard src/interconnect/*.cpp) \
 	$(wildcard src/devices/*.cpp) \
 	$(wildcard src/ips/isp/*.cpp) \
 	$(wildcard src/ips/ldc/*.cpp) \
@@ -49,6 +50,7 @@ TEST_BINS += $(BUILD)/test_sip
 endif
 TEST_BINS += $(BUILD)/test_platform $(BUILD)/test_manifest_drift
 TEST_BINS += $(BUILD)/test_memory
+TEST_BINS += $(BUILD)/test_fabric
 
 all: $(BIN)
 
@@ -87,6 +89,9 @@ $(BUILD)/test_manifest_drift.o: tests/platform/test_manifest_drift.cpp | $(BUILD
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_memory.o: tests/memory/test_memory.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_fabric.o: tests/fabric/test_fabric.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
@@ -128,6 +133,9 @@ $(BUILD)/test_manifest_drift: $(CORE_OBJS) $(BUILD)/test_manifest_drift.o
 $(BUILD)/test_memory: $(CORE_OBJS) $(BUILD)/test_memory.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
+$(BUILD)/test_fabric: $(CORE_OBJS) $(BUILD)/test_fabric.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -143,6 +151,7 @@ endif
 	$(BUILD)/test_platform
 	$(BUILD)/test_manifest_drift
 	$(BUILD)/test_memory
+	$(BUILD)/test_fabric
 
 check-manifests:
 	python3 tools/socmap_gen.py --check
@@ -156,6 +165,6 @@ clean:
 -include $(CORE_OBJS:.o=.d) $(COSIM_OBJS:.o=.d) $(RP_OBJS:.o=.d)
 -include $(BUILD)/test_common.d $(BUILD)/test_secure.d $(BUILD)/test_isp.d \
 	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d $(BUILD)/test_platform.d \
-	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d
+	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d $(BUILD)/test_fabric.d
 
 .PHONY: all test check-manifests deps clean

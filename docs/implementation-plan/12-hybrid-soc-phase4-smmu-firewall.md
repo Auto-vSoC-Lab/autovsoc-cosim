@@ -25,15 +25,18 @@ QEMU CPU/SMMU.
 Plan review requires the translation pipeline and table format to be unambiguous
 (`20-hybrid-soc-integration-contracts.md` §4):
 
-- **Canonical pipeline stages and ownership:** Phase 4 implements stages **2–4** of the single authoritative
-  9-stage pipeline in `20-hybrid-soc-integration-contracts.md` §4.2–4.3, in exact order:
-  1 master identity/request validation (Phase 3) → **2 security/firewall validation (Phase 4)** →
-  **3 IOVA segmentation at 4 KiB boundaries (Phase 4 SystemMmu front-end)** → **4 SMMU translation and
-  per-segment permissions (Phase 4 SystemMmu + PageTableWalker/TLB)** → 5 physical address decode (Phase 3) →
-  6 physical region/target boundary splitting (Phase 3) → 7 burst/beat splitting (Phase 3) → 8 per-target
-  queue/WRR/timing (Phase 3) → 9 target memory service (Phase 2/5). Phase 3 installs fixed hooks for stages
-  2–4 with default ALLOW/BYPASS; Phase 4 replaces them without reordering. A denial/fault at any stage never
-  reaches memory/target (sentinel tests for each fault class).
+- **Canonical pipeline stages and ownership:** Phase 4 implements stages **2–4** and the **stage-6
+  post-translation PA policy hook** of the single authoritative 9-stage pipeline in
+  `20-hybrid-soc-integration-contracts.md` §4.2–4.3, in exact order:
+  1 master identity/request validation (Phase 3) → **2 pre-translation firewall validation (Phase 4; IOVA/
+  attributes only, no PA)** → **3 IOVA segmentation at 4 KiB boundaries (Phase 4 SystemMmu front-end)** →
+  **4 SMMU translation and per-segment permissions (Phase 4 SystemMmu + PageTableWalker/TLB)** → 5 physical
+  address decode (Phase 3) → **6 post-translation PA-region policy (Phase 4 hook; Phase 3 default ALLOW) +
+  physical region/target boundary splitting (Phase 3)** → 7 burst/beat splitting (Phase 3) → 8 per-target
+  queue/WRR/timing (Phase 3) → 9 target memory service + target-level policy (Phase 2/5). Phase 3 installs
+  fixed hooks for stages 2–4 with default ALLOW/BYPASS and stage-6 PA-policy hook default ALLOW; Phase 4
+  replaces them without reordering. A denial/fault at any stage never reaches memory/target (sentinel tests
+  for each fault class).
 - **Translate-then-split ordering:** split a request at **IOVA 4 KiB page boundaries in stage 3 before
   translation**, translate/check each segment separately in stage 4 (one page/context/PA mapping per
   segment); stage 5 decodes the translated PA, stage 6 splits at physical region/target boundaries, and
@@ -56,6 +59,32 @@ Plan review requires the translation pipeline and table format to be unambiguous
 This is a **reduced, non-ARM-SMMUv3-compatible** SystemC DMA MMU-L1 model (no stage-2, substream, ARM
 descriptor/register compatibility or SMMUv3 compliance claim). All multi-byte fields are **little-endian**;
 all reserved bits must be zero on read for a descriptor to be valid.
+
+### MMIO access-width contract for new SystemC groups (P0-1)
+
+The legacy `RegTlmBridge` only accepts 4-byte transfers (`data_length == 4`) and legacy dev 1–6 ABI stays
+unchanged. New SystemC IP groups (including the SMMU register block below) use **explicit 32-bit LOW/HIGH
+register pairs**; no bridge-wide 64-bit mode is assumed:
+
+- **Supported widths/alignment:** aligned 32-bit accesses at 4-byte boundaries on Remote-Port/SystemC
+  register targets. Guest-visible aligned 64-bit accesses are translated by **QWP-1** into two aligned 32-bit
+  Remote-Port transactions in ascending address order (LOW then HIGH). 8/16-bit or unaligned accesses are
+  unsupported and return an explicit error/bus fault; legacy dev 1–6 behavior is unchanged.
+- **Endianness/layout:** little-endian; each 64-bit register occupies an 8-byte-aligned slot with LOW at
+  offset `O` (bits `[31:0]`) and HIGH at `O+4` (bits `[63:32]`); 64-bit value = `(HIGH << 32) | LOW`.
+- **Writes/partial writes/atomicity:** a 32-bit write updates only the addressed half immediately for ordinary
+  configuration/status registers. Registers explicitly marked **commit-on-HIGH** (here `SMMU_INV_CMD`): a LOW
+  write stages the low half without triggering; the HIGH write atomically commits `{staged LOW, HIGH}` and
+  triggers the side effect once. A guest 64-bit store (split LOW→HIGH by QWP-1) is therefore atomic at the
+  commit point; software using two 32-bit writes must use LOW→HIGH order. Reserved bits write-zero/ignore as
+  specified; writing HIGH while a command is BUSY returns the register's explicit busy/error status.
+- **Reads:** a 32-bit LOW read returns the low half and latches the current HIGH half; the following HIGH read
+  returns the latched snapshot, giving a coherent 64-bit guest load (split LOW→HIGH). Other register accesses
+  do not disturb the snapshot.
+- **QEMU proxy compatibility:** QWP-1 generic proxy must support aligned 32-bit and 64-bit guest accesses with
+  this split/ordering/error behavior (including 64-bit SMMU MMIO access in Phase 5.5) and reject 8/16-bit or
+  unaligned accesses explicitly. Context records/page-table descriptors in guest RAM are normal 64-bit
+  little-endian memory, not MMIO.
 
 ### Address model and translation levels
 
@@ -107,19 +136,29 @@ all reserved bits must be zero on read for a descriptor to be valid.
 
 - Access type is read or write only; execute/atomic/exclusive/locked requests return explicit
   `UNSUPPORTED`/fault without target access (no atomic/ACE claim).
-- Fault reason encoding (stable enum, reported in fault record/status): `STREAM_DISABLED`,
-  `UNMAPPED_STREAM` (no context / StreamID out of table), `DESCRIPTOR_INVALID` (V=0, wrong type, reserved
-  non-zero, `W=1/R=0`, bad table alignment), `PERMISSION_DENIED` (R/W/U/S/NS/RW context), `ADDRESS_SIZE`
-  (IOVA/PA exceeds configured width), `WALKER_RANGE` (fetch outside permitted walker windows),
-  `UNSUPPORTED` (access type/mode unsupported), `WALKER_TARGET_ERROR` (direct walker read error).
+- Fault reason encoding (stable 4-bit enum, reported in `SMMU_FAULT_INFO.reason`):
+  `0=NONE`, `1=SMMU_DISABLED` (`SMMU_CTRL.ENABLE=0` or global disabled), `2=STREAM_DISABLED`
+  (`MODE=ABORT`/context disabled), `3=UNMAPPED_STREAM` (no context / StreamID out of table),
+  `4=DESCRIPTOR_INVALID` (V=0, wrong type, reserved non-zero, `W=1/R=0`, bad table alignment),
+  `5=PERMISSION_DENIED` (leaf/context R/W/U/S/NS), `6=ADDRESS_SIZE` (IOVA/PA exceeds configured width),
+  `7=WALKER_RANGE` (fetch outside permitted walker windows), `8=WALKER_TARGET_ERROR` (direct walker read
+  error), `9=UNSUPPORTED` (access type/mode unsupported), `10=IOVA_RANGE_DENIED` (stage-2 pre-translation
+  allowed IOVA range policy), `11=PA_REGION_DENIED` (stage-6 post-translation physical region/target
+  permission policy); `12–15` reserved.
 - PA for a segment = `(OA[39:12] << 12) | IOVA[11:0]`; the 4 KiB segment offset comes from the original
   IOVA.
 
 ### Context/StreamTable programming model
 
+- **StreamID width (canonical):** `stream_id` is a **16-bit unsigned** value (`uint16_t`) everywhere:
+  `DmaAttributes.stream_id`, `DmaMasterRegistry` stream entries, StreamTable record index,
+  `SMMU_INV_CMD.stream_id` bits[31:16], fault records and `SMMU_FAULT_STREAM` bits[15:0]. The stream context
+  table has at most 65536/64 = 1024 records, so a configured StreamID must satisfy
+  `stream_id < STRTAB_BYTES/64`; any unconfigured/out-of-table 16-bit value (including 1024..65535) returns
+  `UNMAPPED_STREAM` and is never truncated/aliased to a smaller ID.
 - A memory-resident stream context table at `SMMU_STRTAB_BASE` (40-bit PA, 4 KiB aligned), `SMMU_STRTAB_BYTES`
-  (multiple of 64, 64..65536 bytes; default 16 KiB = 256 records). Record index = `stream_id`; valid
-  `stream_id` is `0 .. (STRTAB_BYTES/64 - 1)`; out-of-range/unconfigured `stream_id` → `UNMAPPED_STREAM`.
+  (multiple of 64, 64..65536 bytes; default 16 KiB = 256 records). Record index = 16-bit `stream_id` in range
+  `0 .. (STRTAB_BYTES/64 - 1)`; out-of-range/unconfigured `stream_id` → `UNMAPPED_STREAM`.
 - Each **64-byte context record** (little-endian) at `STRTAB_BASE + stream_id * 64`:
 
 | Offset | Field | Bit fields / validation |
@@ -135,31 +174,66 @@ all reserved bits must be zero on read for a descriptor to be valid.
   access type (in addition to leaf `R/W`), `SEC_ALLOWED` must permit the request security state, and
   `FIQ_EN` controls fault IRQ assertion (fault record/latch still recorded). `BYPASS` performs identity
   mapping (PA=IOVA, stage-3 segmentation and stage-4 permission/security checks still apply via context
-  `R_PERM/W_PERM` and `SEC_ALLOWED`); `ABORT` denies all with explicit fault. Internal
-  `context_generation` increments on every accepted write/configuration change to a record; TLB entries
-  tagged with old generation are invalidated/miss.
-- **MMIO programming registers** (SystemC SMMU block; custom, not ARM SMMUv3 ABI):
+  `R_PERM/W_PERM` and `SEC_ALLOWED`); `ABORT` denies all with explicit fault (`STREAM_DISABLED`).
+- **Mandatory software programming sequence (guest CPU writes are not observed):** StreamTable records and
+  page-table descriptors live in QEMU guest RAM; in `qemu_direct` mode CPU writes to guest RAM bypass SystemC
+  and SystemC never snoops or auto-detects them. Software must perform this sequence before DMA:
+  1. Write the context record and all page-table descriptors to guest RAM (normal little-endian memory).
+  2. Execute `DSB SY` so those writes are visible in QEMU guest memory.
+  3. Issue `SMMU_INV_CMD` (CONTEXT or RANGE as appropriate; `ALL` if global) through MMIO.
+  4. Poll `SMMU_INV_STATUS.BUSY` until it clears with `ERROR=0` (on `ERROR`, fix and retry; do not start DMA).
+  5. Start/program DMA only after step 4 completes.
+  Missing step 2/3/4 can use stale TLB/context state; SystemC does not generate a fault merely because an
+  unannounced guest write occurred—this is a software-driver contract, verified by tests.
+- **`context_generation` exact semantics:** SystemC maintains a 32-bit per-StreamID `context_generation` and a
+  32-bit global generation, both reset to 0 on SMMU reset and never incremented by CPU guest-RAM writes:
+  - successful `SMMU_INV_CMD` `CONTEXT(stream_id)`: increments `context_generation[stream_id]` by 1 and
+    removes/invalidates all TLB entries for that stream;
+  - successful `SMMU_INV_CMD` `ALL`: increments the global generation by 1 and invalidates all TLB entries
+    (all per-stream entries considered stale); `stream_id` field must be zero;
+  - successful `SMMU_INV_CMD` `RANGE(stream_id, IOVA, pages)`: removes TLB entries for that StreamID whose
+    IOVA page falls in the range; it does **not** increment `context_generation` (range invalidation handles
+    leaf page changes; use CONTEXT/ALL if the context record or broad mappings changed);
+  - every TLB entry stores `{stream_id, iova_page, pa_page, permissions snapshot, global_generation,
+    context_generation}`. At stage-4 lookup an entry is usable only if both its global generation and its
+    per-stream generation equal the current values; otherwise it is discarded/missed and re-walked. After
+    `INV_STATUS.BUSY` clears, no request entering stage 3/4 can hit a stale entry; requests already past
+    stage 4 may complete with their previously translated mapping. A 32-bit generation wrap forces a full
+    TLB invalidation to avoid aliasing stale tags.
+- **MMIO programming registers** (SystemC SMMU block; custom, not ARM SMMUv3 ABI). Every register below is a
+  **32-bit LOW/HIGH pair** per the access-width contract: logical 64-bit value bits [31:0] are LOW at the
+  listed offset `O`, bits [63:32] are HIGH at `O+4`; all registers are 8-byte-aligned slots. Only LOW fields
+  are defined unless noted; undefined/reserved HIGH bits are zero on read and write-ignored.
 
-| Offset | Register | Fields / semantics |
+| Offset | Register | Fields / semantics (logical 64-bit value; LOW=bits[31:0], HIGH=bits[63:32]) |
 |---:|---|---|
-| 0x000 | `SMMU_CTRL` | bit0 `ENABLE`; bits[31:1] reserved zero. Writes validate widths/mode/config. |
-| 0x008 | `SMMU_STRTAB_BASE` | bits[39:0] table PA (4 KiB aligned); bits[63:40] reserved zero. |
-| 0x010 | `SMMU_STRTAB_BYTES` | bits[16:0] bytes (multiple of 64, 64..65536); reserved zero. |
-| 0x018 | `SMMU_INV_CMD` (write-only) | bits[1:0] opcode: `01=ALL`, `10=CONTEXT(stream_id)`, `11=RANGE(stream_id, IOVA, pages)`, `00=invalid`; bits[15:2] reserved; bits[31:16] `stream_id`; bits[63:32] reserved zero. |
-| 0x020 | `SMMU_INV_IOVA` | bits[39:12] page-aligned IOVA start for `RANGE`; reserved zero. |
-| 0x028 | `SMMU_INV_PAGES` | bits[20:0] page count for `RANGE` (1..1048576); reserved zero. |
-| 0x030 | `SMMU_INV_STATUS` (RO) | bit0 `BUSY`, bit1 `ERROR`, bits[31:2] reserved; writing `INV_CMD` starts invalidation. |
-| 0x040 | `SMMU_FAULT_STATUS` | bit0 `FAULT_LATCHED` (W1C), bit1 `IRQ`; bits[31:2] reserved. |
-| 0x048 | `SMMU_FAULT_INFO` | fault reason enum (§ above), access type, mode; fields documented in register map. |
-| 0x050 | `SMMU_FAULT_IOVA` | bits[39:0] IOVA; upper bits zero. |
-| 0x058 | `SMMU_FAULT_PA` | bits[39:0] PA if available else 0. |
-| 0x060 | `SMMU_FAULT_STREAM` | bits[15:0] StreamID; bits[31:16] logical master ID; context generation in upper field. |
+| 0x000 | `SMMU_CTRL` | LOW: bit0 `ENABLE`; bits[31:1] reserved zero. HIGH: reserved zero. **`ENABLE=0` behavior is explicit ABORT**: every request entering stage 3/4 faults with `SMMU_DISABLED` (no implicit BYPASS/identity, no memory access); context modes are not consulted while disabled. `ENABLE` toggling does not automatically invalidate TLB; software issues `ALL` invalidation on re-enable. |
+| 0x008 | `SMMU_STRTAB_BASE` | LOW bits[31:0] / HIGH bits[7:0] = 40-bit table PA bits[39:0] (4 KiB aligned; low 12 bits must be zero); HIGH bits[63:40] reserved zero. |
+| 0x010 | `SMMU_STRTAB_BYTES` | LOW bits[16:0] bytes (multiple of 64, 64..65536); other bits reserved zero. |
+| 0x018 | `SMMU_INV_CMD` (write-only; commit on HIGH write) | LOW: bits[1:0] opcode (`01=ALL`, `10=CONTEXT(stream_id)`, `11=RANGE(stream_id, IOVA, pages)`, `00=invalid`); bits[15:2] reserved zero; bits[31:16] 16-bit `stream_id`. HIGH: reserved zero. For `ALL`, `stream_id` must be 0; for `CONTEXT`/`RANGE`, `stream_id` must be `< STRTAB_BYTES/64`. LOW write stages; HIGH write atomically commits and triggers one command (or explicit busy error). |
+| 0x020 | `SMMU_INV_IOVA` | LOW bits[31:12]/HIGH bits[7:0] = 40-bit page-aligned IOVA start bits[39:12]; low 12 bits zero; reserved zero. Captured when `INV_CMD` commits (`RANGE`). |
+| 0x028 | `SMMU_INV_PAGES` | LOW bits[20:0] page count for `RANGE` (1..1048576); other bits reserved zero. Captured when `INV_CMD` commits (`RANGE`). |
+| 0x030 | `SMMU_INV_STATUS` (RO) | LOW: bit0 `BUSY`; bit1 `ERROR`; bits[7:2] reserved zero; bits[11:8] `ERROR_CODE` (`0=NONE`, `1=BAD_OPCODE`, `2=BAD_FIELD` (e.g. `ALL` nonzero stream/reserved non-zero), `3=UNKNOWN_STREAM`, `4=BAD_ALIGNMENT`, `5=RANGE_WRAP`, `6=BAD_PAGES`, `7=BUSY_COMMAND`, `8..15` reserved); bits[31:12] reserved zero. HIGH: reserved zero. |
+| 0x040 | `SMMU_FAULT_STATUS` | LOW: bit0 `FAULT_LATCHED` (W1C), bit1 `IRQ` (level/status), bits[31:2] reserved zero; HIGH reserved zero. |
+| 0x048 | `SMMU_FAULT_INFO` | LOW: bits[3:0] `REASON` (enum above); bits[5:4] `ACCESS` (`00=READ`, `01=WRITE`, `10=EXECUTE`, `11=ATOMIC/OTHER`); bits[7:6] `PRIVILEGE` (`00=USER`, `01=PRIVILEGED`, `10/11=reserved`); bit8 `SECURE` (0 non-secure, 1 secure); bits[10:9] `MODE` (`00=BYPASS`, `01=TRANSLATE`, `10=ABORT`, `11=DISABLED`); bits[31:11] reserved zero. HIGH reserved zero. |
+| 0x050 | `SMMU_FAULT_IOVA` | LOW bits[31:0]/HIGH bits[7:0] = 40-bit IOVA bits[39:0]; remaining bits reserved zero. |
+| 0x058 | `SMMU_FAULT_PA` | LOW bits[31:0]/HIGH bits[7:0] = 40-bit PA bits[39:0] if available else 0; remaining bits reserved zero. |
+| 0x060 | `SMMU_FAULT_STREAM` | LOW bits[15:0] = 16-bit StreamID; LOW bits[31:16] = 16-bit logical master ID; HIGH bits[63:32] = 32-bit `context_generation` at fault (global generation not stored). |
 
-- **Invalidation ordering:** `INV_CMD` takes effect for every request entering stage 3 after
-  `INV_STATUS.BUSY` clears; requests already past stage 4 may complete with the old translation. Range
-  invalidation covers `[IOVA, IOVA + pages*4 KiB)` page granularity and never wraps (>40-bit → `ERROR`).
-  Reset clears TLB/transient state and fault latch; configured contexts/registers remain unless reset-domain
-  policy explicitly clears them (document per reset domain).
+- **Invalidation command error/completion semantics:** an `INV_CMD` commit is accepted only when `BUSY=0`;
+  while `BUSY=1`, another commit is rejected and sets `ERROR=1`, `ERROR_CODE=BUSY_COMMAND` (no queue/partial
+  command). Validation is atomic before any side effect: invalid opcode/fields/alignment/unknown stream/range
+  wrap/pages → `ERROR=1` with the specific `ERROR_CODE`, `BUSY=0`, and **no** TLB/generation change. A valid
+  command clears `ERROR/ERROR_CODE`, sets `BUSY=1`, performs the invalidation/generation update, then clears
+  `BUSY=0` at the completion boundary (readable through the MMIO pair contract; software polls until
+  `BUSY=0`; a poll loop must not write `INV_CMD` again while busy). `INV_STATUS` is read-only; the next
+  accepted command or reset clears an old error. `CONTEXT`/`ALL` update generations as defined above; `RANGE`
+  covers `[IOVA, IOVA + pages*4 KiB)` at page granularity and rejects any end > 40-bit or >1048576 pages with
+  `RANGE_WRAP`/`BAD_PAGES`.
+- **Invalidation ordering:** after `INV_STATUS.BUSY` clears with `ERROR=0`, `INV_CMD` takes effect for every
+  request entering stage 3/4; requests already past stage 4 may complete with the old translation. Reset
+  clears TLB/transient state, generations and fault latch; configured contexts/registers remain unless
+  reset-domain policy explicitly clears them (document per reset domain).
 - **Walker programming model / dedicated direct path:** `PageTableWalker` reads the context record, L0/L1/L2
   descriptors only through its dedicated direct `MemoryService` path (bypasses stages 2–4/firewall/SMMU
   recursion; no translating-path re-entry). Permitted ranges are exactly the configured
@@ -175,16 +249,28 @@ all reserved bits must be zero on read for a descriptor to be valid.
 - MMU-L1 reduced model per `## MMU-L1 ABI`: identity/bypass/abort, StreamID isolation, permissions, fault
   event; 4 KiB pages mandatory; 3-level walk; configurable validated 32–40-bit input/output widths; not
   ARM SMMUv3 compatible.
-- Stream table/context: StreamID, enable, mode (BYPASS/TRANSLATE/ABORT), translation table base, address widths,
-  allowed security state, R/W permissions, optional substream enable, fault IRQ enable, context generation.
+- Stream table/context: 16-bit StreamID, enable, mode (BYPASS/TRANSLATE/ABORT), translation table base,
+  address widths, allowed security state, R/W permissions, fault IRQ enable, context generation (no substream
+  support in the reduced model).
 - Translation: descriptor fetch through a defined memory interface; valid/invalid descriptor, permission denial,
   address-size violation, unmapped stream distinct faults; TLB tagged by StreamID/context generation/input page;
   context-wide + range invalidation; deterministic TLB/page-walk/fault; reset clears transient TLB state,
   retained config explicit.
-- Pipeline placement: firewall owns stage 2; SMMU owns stage 3 (IOVA 4 KiB segmentation) and stage 4
-  (translation/per-segment permissions), inserted between Phase 3 stage-1 validation and stages 5–9, in the
-  exact order in `20-hybrid-soc-integration-contracts.md` §4.2–4.3. No request reaches memory after
-  firewall/translation/permission failure.
+- Pipeline placement and firewall policy separation (canonical 9-stage order per doc 20 §4.2–4.3):
+  - **Stage 2 pre-translation firewall (IOVA/attributes only, no PA):** check master identity, StreamID,
+    security state, privilege level, access type (read/write; execute/atomic unsupported), and configured
+    allowed IOVA ranges. Denial → explicit `IOVA_RANGE_DENIED`/`PERMISSION_DENIED`/`UNSUPPORTED` fault, no
+    target side effect. Must not apply any physical-address policy (no PA exists yet).
+  - **Stage 3 IOVA 4 KiB segmentation (SystemMmu)** and **stage 4 translation/per-segment permissions**
+    (SystemMmu/PageTableWalker/TLB) as defined below/above.
+  - **Stage 6 post-translation PA-region policy + DmaFabric boundary split:** only after stage-5 PA decode,
+    check PA against physical region/target permissions (read/write/security/domain/owner; denial →
+    `PA_REGION_DENIED`, no target side effect), then split at region/target boundaries. Phase 3 splits at
+    boundaries with a default-ALLOW PA-policy hook; Phase 4 replaces that hook.
+  - **Stage 9 target-level policy:** MemoryService target enforces memory-specific access policy (range/
+    read-only/backend/security attributes) in addition to stages 2/6.
+  - No request reaches memory after a firewall, translation or permission failure; no PA policy runs before
+    stage 5 produces a PA.
 - Fault record: StreamID, logical master, IOVA, PA if available, access type, security, reason, transaction ID,
   timestamp, IRQ latch; fault prevents target side effects (destination sentinel tests).
 - Counters: TLB hits/misses, page-walk count, fault count; trace events `TLB_HIT/MISS`, `PAGE_WALK`,
@@ -213,35 +299,50 @@ alignment, non-overlapping contexts.
 
 ## Tasks
 
-1. Define StreamTable/context records + MMIO registers exactly per `## MMU-L1 ABI`, with config validation;
-   bind to `DmaMasterRegistry` stream IDs (never legacy QEMU master ID as StreamID).
+1. Define StreamTable/context records + MMIO registers exactly per `## MMU-L1 ABI` including the 32-bit
+   LOW/HIGH access contract, ENABLE=0 explicit ABORT, exact FAULT_INFO/FAULT_STREAM/INV_STATUS layouts,
+   and 16-bit StreamID; bind to `DmaMasterRegistry` stream IDs (never legacy QEMU master ID as StreamID).
 2. Implement descriptor encode/decode/validate bit fields, 3-level walk, reserved/alignment/width checks,
    and `PageTableWalker` over its dedicated direct path with exact permitted windows/policy (no
    SMMU/firewall recursion); write `smmu-contract.md` from the normative ABI section.
-3. Implement BYPASS/ABORT/TRANSLATE + context/leaf permissions, fault queue/latch/IRQ, fault reason encoding.
+3. Implement BYPASS/ABORT/TRANSLATE + context/leaf permissions, fault queue/latch/IRQ, fault reason encoding
+   including `SMMU_DISABLED`/`IOVA_RANGE_DENIED`/`PA_REGION_DENIED`.
 4. Implement stage 3 IOVA 4 KiB pre-split and stage 4 per-segment translation/permissions; stage 5–7 remain
-   Phase 3 decode/region-split/burst-split; TLB generation tags, context/range invalidation, address-size
-   checks, explicit `T_page_walk_ns` accounting.
-5. Insert firewall (stage 2) and SMMU (stages 3–4) into fabric hook points in the fixed order before
-   decode; enforce fault-before-side-effect; verify pipeline order tests.
+   Phase 3 decode/region-split/burst-split; TLB global/context generation tags, mandatory software sequence
+   semantics (no CPU-write snooping), ALL/CONTEXT/RANGE invalidation with exact BUSY/ERROR/error-code
+   semantics, address-size checks, explicit `T_page_walk_ns` accounting.
+5. Insert pre-translation firewall (stage 2), SMMU (stages 3–4), and post-translation PA policy hook (stage 6)
+   into fixed fabric hook points; no PA policy before stage-5 decode; target-level memory policy stays in
+   stage 9; enforce fault-before-side-effect; verify stage-order tests.
 6. Add fault counters/IRQ routing and trace events; document QEMU vs SystemC owner per stream/path and
    QWP-4 status.
-7. Tests for all fault classes, concrete descriptor bit-field/reserved/endian cases, multi-page/
-   non-contiguous translation, region-crossing PA, walker window/policy violations, and negative
-   no-side-effect cases.
+7. Tests for all fault classes, 32-bit/64-bit guest MMIO access semantics, concrete descriptor bit-field/
+   reserved/endian cases, guest programming sequence/generation/invalidation, multi-page/non-contiguous
+   translation, region-crossing PA, firewall pre/post/target policy, walker window/policy violations, and
+   negative no-side-effect cases.
 
 ## Tests
 
 - `test_smmu`: bypass passes identity; translate maps IOVA→PA via the 3-level walk; abort denies; unconfigured
-  stream/out-of-table StreamID fault; wrong StreamID/context denied; R/W/U/S/NS/context permission matrix;
-  descriptor bit-field/little-endian/reserved-bit/wrong-type/`W=1/R=0`/alignment validation; 40-bit IOVA
-  index bits `[39:30]/[29:21]/[20:12]` and non-contiguous PFNs; 4 KiB page boundaries; multi-page IOVA span
-  translated per segment; translated PA range crossing two physical regions splits at region boundary;
-  address-size violations > configured width; invalid/unmapped/walker-range fault reasons; **walker permitted
-  window checks** (STRTAB/WALKER_BASE+SIZE, 8-byte alignment, read-only/no-untranslated/peripheral reject);
-  TLB hit/miss + invalidation (ALL/CONTEXT/RANGE, busy ordering, wrap reject); context-generation change
-  invalidates stale TLB; walker direct route observed (no recursive SMMU/firewall entry); reset clears TLB,
-  retains configured contexts; fault IRQ latch/W1C.
+  stream/out-of-table 16-bit StreamID fault (never truncates to valid index); wrong StreamID/context denied;
+  R/W/U/S/NS/context permission matrix; descriptor bit-field/little-endian/reserved-bit/wrong-type/`W=1/R=0`/
+  alignment validation; 40-bit IOVA index bits `[39:30]/[29:21]/[20:12]` and non-contiguous PFNs; 4 KiB page
+  boundaries; multi-page IOVA span translated per segment; translated PA range crossing two physical regions
+  splits at region boundary; address-size violations > configured width; invalid/unmapped/walker-range fault
+  reasons; **walker permitted window checks** (STRTAB/WALKER_BASE+SIZE, 8-byte alignment, read-only/
+  no-untranslated/peripheral reject); **32-bit LOW/HIGH MMIO pair tests** (LOW write stages, HIGH commits,
+  little-endian, snapshot read, partial-half write, high-only commit, unaligned/8/16-bit reject) and **64-bit
+  guest-access split tests** through mock/QWP-1 proxy; **SMMU_CTRL.ENABLE=0** explicit ABORT + `SMMU_DISABLED`
+  (no implicit BYPASS); exact `FAULT_INFO`/`FAULT_STREAM` bit layouts incl. context_generation; **mandatory
+  programming sequence** tests (write records→DSB SY→INV_CMD→poll INV_STATUS→DMA; no CPU-write auto-observation,
+  stale TLB rejected only after invalidation); `INV_STATUS` BUSY/ERROR/ERROR_CODE cases (BAD_OPCODE, BAD_FIELD,
+  UNKNOWN_STREAM, BAD_ALIGNMENT, RANGE_WRAP, BAD_PAGES, BUSY_COMMAND) and no partial side effect; ALL/CONTEXT/
+  RANGE invalidation/generation semantics; walker direct route observed (no recursive SMMU/firewall entry);
+  reset clears TLB/generations/fault latch, retains configured contexts; fault IRQ latch/W1C or poll status.
+- Firewall policy separation tests: stage-2 pre-translation IOVA-range/security/privilege/access checks never
+  use a PA; stage-6 post-translation PA region/target permission denial with `PA_REGION_DENIED` and unchanged
+  sentinel; stage-9 target-specific policy denial (read-only/range/backend) with no side effect; no pre-stage
+  policy accidentally applied to PA.
 - Pipeline-order/fault-ordering tests: stages 1→2→3→4→5→6→7→8→9 with hook/observer instrumentation; firewall
   pass then SMMU fault never reaches decode/target; SMMU pass then decode/region split receives PA per
   segment; multi-segment partial completion stops at first faulting segment with no side effect.
@@ -256,7 +357,11 @@ alignment, non-overlapping contexts.
 - Bypass/translate/abort and permission tests pass; invalidations work; faults never reach memory.
 - Concrete `## MMU-L1 ABI` implemented/tested verbatim: descriptor bit fields, 3-level 40-bit indexing,
   permissions/security/reserved-bit behavior, context/invalidation registers, walker direct-path window/policy;
-  no ARM SMMUv3 compliance claimed.
+  no ARM SMMUv3 compliance claimed. All P1-1 register fields and P0-3 sequence/generation/StreamID rules
+  tested, including 32-bit LOW/HIGH and 64-bit guest MMIO access (QWP-1), SMMU_CTRL.ENABLE=0 explicit ABORT,
+  exact FAULT_INFO/FAULT_STREAM layouts, INV_STATUS error/completion semantics, and mandatory guest sequence.
+- Firewall policy separation (P0-2) tested: pre-translation stage 2 uses IOVA/attributes only; post-translation
+  stage 6 checks PA region/target policy after decode; stage 9 target memory policy; no PA policy before PA.
 - Canonical stages 2–4 order matches doc 20 §4.2–4.3 and Phase 3 hooks; no double translation; QWP-4
   pre-translated route status recorded; owner table per stream documented and tested.
 - Phase 4 docs/traceability updated; Phase 5 entry: DRAM controller can use SMMU/fabric outputs.

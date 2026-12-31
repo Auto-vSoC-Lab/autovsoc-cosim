@@ -34,12 +34,15 @@ sysctrl/mailbox/GIC state.
   explicit owner selection; moving QEMU-owned windows/state requires a coordinated QEMU-fork patch + qtests.
   No dual owner at the same address/state; QEMU GIC remains interrupt owner in Phase 7 and SystemC IRQ router
   drives it through the approved aggregator.
-- **SystemC → QEMU CPU reset/release/power-control interface:** implement against the Phase 1 control-client
-  contract (`20-hybrid-soc-integration-contracts.md` §1.5) for reset assert/release, CPU hold/release, and
-  power-domain transitions. Until a coordinated QEMU endpoint exists and is qtest-proven, SystemC calls return
+- **SystemC → QEMU CPU execution-state/reset control; power-domain ownership separate:** implement the
+  Phase 1 control-client contract (`20-hybrid-soc-integration-contracts.md` §1.5) only for QEMU CPU
+  execution/reset actions (`RESET_ASSERT/RELEASE`, `HALT`, `STOP`, `DEBUG_SNAPSHOT`). SystemC
+  `PowerDomainRegistry`/`PowerController` solely owns modeled power-domain state/transitions; do not route
+  `POWER_STATE_REQUEST` to QEMU and never report QEMU HALT/RESET as hardware power removal/retention loss
+  unless separately modeled and tested. Until QWP-3 exists and is qtest-proven, SystemC control calls return
   explicit `UNSUPPORTED` and legacy dev 90 reset remains the working path; never report fake CPU reset/power
-  success. When available, test CPU reset vector/release, reset during DMA/job, and power-off/on ordering
-  through real QEMU execution.
+  success. When available, test CPU reset vector/release, reset during DMA/job; power-domain transitions are
+  tested separately through SystemC power controller.
 - **Simulation time-sync policy:** global timestamp is one authoritative SystemC sim-time source; QEMU CPU
   timers/architectural clocks remain QEMU-owned. Cross-boundary timestamp/IRQ/event ordering follows the Phase 0
   `docs/architecture/qemu-systemc-time-sync.md` policy and measured `QEMU_CLOCK_VIRTUAL`/SystemC sync behavior;
@@ -108,9 +111,10 @@ sysctrl/mailbox/GIC owner transition as separate QEMU-fork change when moving be
 - Global timestamp monotonic/capture/compare; no host wall-clock dependency; time-sync policy tests per
   `docs/architecture/qemu-systemc-time-sync.md` (ordering/monotonicity; no synchronized global-time claim
   without evidence).
-- Control client: reset/release/power calls return explicit `UNSUPPORTED` when QEMU endpoint absent; if endpoint
-  is implemented in a coordinated QEMU change, real-QEMU tests verify CPU reset/release/power ordering, and
-  no fake success is accepted.
+- Control client: CPU execution/reset calls return explicit `UNSUPPORTED` when QWP-3 endpoint is absent; if
+  QWP-3 passes, real-QEMU tests verify reset/release/halt/stop ordering and never report them as power
+  removal/retention. SystemC power-domain state/transitions are tested separately through Phase 7
+  `PowerDomainRegistry`/`PowerController`; no `POWER_STATE_REQUEST` to QEMU, no fake success.
 - Single-owner audit: no duplicate clock/reset/PLL/MHU/timestamp/IRQ implementation in Phase 9/10; ownership
   matrix updated.
 

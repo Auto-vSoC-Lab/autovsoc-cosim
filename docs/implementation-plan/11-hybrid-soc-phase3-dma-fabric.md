@@ -12,7 +12,7 @@ Functional profile unchanged and avoiding duplicate timing.
 
 ## Interfaces and contracts
 
-- `DmaAttributes { uint16_t logical_master_id; uint32_t stream_id; uint32_t substream_id; SecurityState
+- `DmaAttributes { uint16_t logical_master_id; uint16_t stream_id; uint32_t substream_id; SecurityState
   security; PrivilegeLevel privilege; uint8_t qos; AccessType access_type; MemoryAttribute memory_attr;
   uint32_t generation; }`
 - `DmaPayload` / `using DmaPayloadHandle = std::shared_ptr<DmaPayload>`: immutable owned byte buffer

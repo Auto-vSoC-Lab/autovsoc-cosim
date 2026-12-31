@@ -27,8 +27,8 @@ Columns: spec reference → requirement/feature → source component → tests �
 ## Planned Hybrid SoC traceability (plan review 2026-12-31)
 
 Plan-level acceptance/traceability is maintained in
-`docs/implementation-plan/20-hybrid-soc-integration-contracts.md` §8. These rows are **planned**, not executed
-evidence; implementation phases replace them with executed test names/results.
+`docs/implementation-plan/20-hybrid-soc-integration-contracts.md` §8–§9. These rows are **planned**, not
+executed evidence; implementation phases replace them with executed test names/results.
 
 | Plan item | Requirement | Planned test / evidence | Authoritative plan |
 |---|---|---|---|
@@ -39,3 +39,10 @@ evidence; implementation phases replace them with executed test names/results.
 | Timing units | `T_fabric_transfer_ns = setup_latency_ns + ceil(burst_bytes * 1e9 / bytes_per_second)`; explicit units | timing unit test and no-double-count test | `11` |
 | Address-map manifest | One JSON + `tools/socmap_gen.py` generates SystemC + QEMU headers; version/hash/QEMU compat + CI drift | `test_manifest_drift` / `make check-manifests` | `20` §6, `09` |
 | MMU-L1 ABI | Concrete 64-bit descriptor bit fields, 40-bit 3-level walk, permissions/reserved bits, context/invalidation/walker policy; not ARM SMMUv3 | `test_smmu` descriptor/index/permission/reserved/walker-window/fault tests | `12` |
+| P0-1 MMIO access width | New groups use 32-bit LOW/HIGH pairs; legacy 4-byte bridge unchanged; QWP-1 proxy supports aligned 32/64-bit guest access (LOW→HIGH split, little-endian, commit-on-HIGH, snapshot, error unaligned/8/16) | proxy-mock/register-bank 32-bit and 64-bit guest access tests in Phase 1/4; QWP-1 qtest + Phase 5.5 guest MMIO tests | `20` §1.1.1/§1.7, `12`, `09`, `21` |
+| P0-2 Firewall policy separation | Pre-translation stage 2 checks master/StreamID/security/privilege/access/IOVA ranges only (no PA); post-translation stage 6 PA region/target permissions after decode; stage 9 target memory policy; 9 stages unchanged | `test_smmu` firewall policy tests (IOVA-range vs PA-region vs target denial, no side effect); stage-order observer tests | `20` §4.2–4.3, `12`, `11` |
+| P0-3 SMMU generation/invalidation/StreamID | Guest sequence write records → DSB SY → INV_CMD → poll INV_STATUS → DMA; CPU writes not snooped; CONTEXT/ALL increment generations, RANGE removes entries; stale TLB rejected by tag; StreamID 16-bit everywhere | `test_smmu` mandatory-sequence, stale-TLB, generation, invalidation error, 16-bit StreamID/out-of-table tests; Phase 5.5 guest sequence test | `12`, `20` §4.3, `11`, `21` |
+| P1-1 MMU-L1 register ABI | SMMU_CTRL.ENABLE=0 explicit ABORT (`SMMU_DISABLED`); exact FAULT_INFO/FAULT_STREAM bit layouts; INV_STATUS BUSY/ERROR/ERROR_CODE semantics; 32-bit pair MMIO; reduced non-SMMUv3 model | `test_smmu` register/field/error/invalidation/ENABLE=0 tests; QWP-1/Phase 5.5 guest MMIO tests | `12` |
+| P1-2 QWP/Phase 5.5 dependency matrix | QWP-1 mandatory for SMMU MMIO window, QWP-4 mandatory for pre-translated DMA; QWP-2 only new IRQ wires (polling allowed); QWP-3 only CPU execution/reset control (legacy dev90 supported); separate QWP tests; no unpassed QWP functionality required | QWP gate matrix in run manifest; Phase 5.5 tests pass using only passed QWPs; QWP-1/2/3 qtests separate | `20` §1.7, `21` |
+| P1-3 Manifest consistency | `soc_address_map.json` sole numeric aperture authority; `ip_manifest.json` references `region_id` only; generator resolves; CI checks both headers against pinned QEMU checkout via env/CLI, no hard-coded paths | `test_manifest_drift` / `make check-manifests` drift, duplicate base/size reject, pinned checkout commit/env path tests | `20` §1.1/§1.3/§6, `09` |
+| P1-4 QWP-3 power semantics | SystemC PowerDomainRegistry/Controller owns power state; QWP-3 CPU execution/reset actions only; no POWER_STATE_REQUEST to QEMU; HALT/RESET never reported as power removal/retention unless separately modeled/tested | Phase 1 control-client mock tests + QWP-3 qtest + Phase 7 power tests; no fake power-removal status | `20` §1.5/§1.7, `09`, `15`, `21` |

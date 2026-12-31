@@ -35,32 +35,49 @@ Plan review requires Phase 1 to model the QEMU↔SystemC boundary explicitly rat
 later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
 
 - **Generic MMIO proxy/device-registration contract (manifest-driven):** add a config/manifest schema
-  (`configs/ip_manifest.json` or section in `configs/compact.json`) declaring SystemC device groups
-  `{device_name, group_id, remote_port_device_id, mmio_base, mmio_size, irq_sources[], reset_domain, master?}`
-  and the generic proxy descriptor consumed by QEMU's `autovsoc-rport` proxy registration. Phase 1 defines,
-  validates and dumps the SystemC-side contract only; QEMU-side implementation is separate **QWP-1** in the
-  QEMU fork (`20-hybrid-soc-integration-contracts.md` §1.7), not a Phase 0/1 cosim source change and not a
-  Phase 5.5 implicit change. Phase 1 makes **no QEMU source edits**.
+  (`configs/ip_manifest.json`) declaring SystemC device groups
+  `{group_id, name, remote_port_device_id, region_id, owner, irq_aggregator_id, reset_domain, qtest_group}`
+  and the generic proxy descriptor consumed by QEMU's `autovsoc-rport` proxy registration. **`region_id`
+  references `configs/soc_address_map.json`; `ip_manifest.json` must not contain `mmio_base`/`mmio_size` or
+  any duplicate numeric aperture fields** (schema/generator rejects them). Phase 1 defines, validates and dumps
+  the SystemC-side contract only; QEMU-side implementation is separate **QWP-1** in the QEMU fork
+  (`20-hybrid-soc-integration-contracts.md` §1.7), not a Phase 0/1 cosim source change and not a Phase 5.5
+  implicit change. Phase 1 makes **no QEMU source edits**.
+- **MMIO access-width contract (P0-1):** new SystemC groups use explicit **32-bit LOW/HIGH register pairs**
+  per doc 20 §1.1.1: aligned 32-bit transport (legacy bridge's 4-byte-only behavior unchanged), guest-visible
+  64-bit accesses handled by QWP-1 splitting into two aligned 32-bit Remote-Port transactions LOW→HIGH;
+  little-endian, partial writes update only addressed half, side-effect/command registers commit atomically on
+  HIGH write, LOW read latches HIGH snapshot; 8/16-bit or unaligned accesses explicit error. Phase 1 validates
+  manifests/proxy descriptors declare 32-bit-pair-compatible registers and adds proxy-mock contract tests for
+  32-bit and 64-bit guest accesses; actual QEMU guest access is verified by QWP-1 qtest (Phase 5.5).
 - **Device ID allocation namespace:** codify reserved legacy Remote-Port IDs (1–6, 20, 90, 500) in
   `DeviceRegistry`/manifest; new SystemC device groups allocate from reserved ranges (e.g. IP proxy group
   100–199, control 200–299, IRQ aggregator 300–399; final table in integration contract) with no collision,
   and a JSON/header drift test against QEMU device IDs.
 - **IRQ aggregator / wire expansion contract:** Phase 1 models an IRQ source registry and an aggregator
   mapping SystemC IRQ sources → legacy 8 wires or new manifest-defined wire groups; keeps 8-wire mapping
-  exact; new wires require **QWP-2** (QEMU generic wires device + mapping qtest) and are marked unavailable/
-  dumped until QWP-2 passes. No silent IRQ aliasing/drop.
-- **SystemC → QEMU CPU reset/release/power-control interface:** define a transport-neutral control client
-  interface (reset/release/hold/power-state request, correlation ID, response/error, timeout, no fake
-  success) and dump its enabled/disabled status. Backing QEMU endpoint is **QWP-3** in the QEMU fork; calls
-  return explicit `UNSUPPORTED` until QWP-3 passes. Legacy dev 90 reset remains the only working reset path.
-- **Versioned address-map manifest + QEMU drift check (single method):** `SocAddressMap` consumes the
+  exact; new guest-deliverable wires require **QWP-2** (QEMU generic wires device + mapping qtest) and are
+  marked unavailable/dumped until QWP-2 passes. If no new wires are used, fault/completion status may be
+  polled (no QWP-2 requirement). No silent IRQ aliasing/drop.
+- **SystemC → QEMU CPU execution-state / reset control (power domains separate):** define a
+  transport-neutral control client interface for execution/reset actions (`RESET_ASSERT`, `RESET_RELEASE`,
+  `HALT`, `STOP`, `DEBUG_SNAPSHOT`, correlation ID, response/error, timeout, no fake success) and dump its
+  enabled/disabled status. `POWER_STATE_REQUEST` is not sent to QEMU; SystemC `PowerDomainRegistry` owns
+  power-domain state. Backing QEMU endpoint is **QWP-3** (only required for SystemC-controlled CPU
+  execution/reset actions); calls return explicit `UNSUPPORTED` until QWP-3 passes. Legacy dev 90 reset remains
+  the only working reset path. QEMU `HALT`/`RESET` must never be reported as hardware power removal or
+  retention loss unless separately modeled and tested.
+- **Versioned address-map manifest + QEMU drift check (single method, P1-3):** `SocAddressMap` consumes the
   generated SystemC header `include/infrastructure/soc_address_map_generated.h` from `tools/socmap_gen.py`
-  over the single manifest `configs/soc_address_map.json`; the same generator emits QEMU
-  `autovsoc-v1-map.h` (QWP-1). Manifest has `schema_version`, `manifest_version`,
-  `qemu_compat.baseline_commit/min_commit` and content hash. Automated CI drift test regenerates/diffs both
-  headers, compares QEMU `autovsoc-v1.h` baseline constants and legacy `DeviceMap`, and rejects schema/version
-  drift. DRAM size in manifest must match actual QEMU RAM size (no silent 512 MiB vs 1 GiB mismatch; explicit
-  `-m`/manifest agreement).
+  over the single numeric authority `configs/soc_address_map.json`; the same generator resolves
+  `ip_manifest.json` `region_id` references and emits QEMU `autovsoc-v1-map.h` (QWP-1). Manifest has
+  `schema_version`, `manifest_version`, `qemu_compat.baseline_commit/min_commit/qemu_constants_header` and
+  content hash. Automated CI drift test regenerates/diffs both headers against **a pinned QEMU checkout
+  supplied via CI/env/CLI** (`QEMU_CHECKOUT`/`--qemu-src`; verify checkout commit equals the manifest baseline/
+  recorded QWP commit; no hard-coded developer filesystem paths in scripts), compares QEMU `autovsoc-v1.h`
+  baseline constants and legacy `DeviceMap`, rejects schema/version drift, unresolved region IDs, and duplicate
+  `mmio_base`/`mmio_size` in `ip_manifest.json`. DRAM size in manifest must match actual QEMU RAM size (no
+  silent 512 MiB vs 1 GiB mismatch; explicit `-m`/manifest agreement).
 - **Memory ownership/accessibility schema:** `SocAddressMap` region entries include the fields required by
   the matrix in contract §3 (`storage_owner`, `cpu_access`, `dma_access`, `backend`, `security_policy`,
   `reset_policy`, `mapping_owner`); validation rejects contradictory owner/access combinations (e.g.
@@ -85,14 +102,15 @@ later phases. See `20-hybrid-soc-integration-contracts.md` §1, §3, §6.
 
 ### Registries
 
-- `SocAddressMap`: immutable after elaboration; region `{name, base, size, kind(ROM/RAM/MMIO/DEVICE/PERIPH),
+- `SocAddressMap`: immutable after elaboration; region `{id, name, base, size, kind(ROM/RAM/MMIO/DEVICE/PERIPH),
   owner, access, master?}`; 40-bit width; alignment/range/overflow validation; overlap rejection. Seed legacy
   regions from `DeviceMap` and validate against QEMU header constants; include actual QEMU-native regions as
   QEMU-owned entries so overlap with new SystemC regions is caught (e.g. GPEX ECAM vs proposed System SRAM).
 - `DeviceRegistry`: unique device IDs/names/base/size; legacy entries from `DeviceMap`; ownership field
   (qemu/systemc/shared-contract) with one owner; validates target decode uniqueness.
-- `DmaMasterRegistry` (extend existing): add spec §4.2 logical master/stream table with unique IDs and StreamIDs;
-  keep legacy lookup API (`find_dma_master("system"/"isp"/"ldc")` → qemu_master_id 0/2/3) and explicit
+- `DmaMasterRegistry` (extend existing): add spec §4.2 logical master/stream table with unique IDs and
+  16-bit StreamIDs (`uint16_t`, canonical across DmaAttributes/INV_CMD/StreamTable/fault registers); keep
+  legacy lookup API (`find_dma_master("system"/"isp"/"ldc")` → qemu_master_id 0/2/3) and explicit
   `qemu_remote_port_master_id` field; reject duplicate logical IDs/StreamIDs and unknown names.
 - `ClockDomainRegistry`: 9 domains from spec §9.1 (metadata/defaults; no `sc_clock`/pin gating yet); validation
   unique names, non-negative periods, declared domain per timed IP.
@@ -184,18 +202,30 @@ README.md / docs/README.md / docs/architecture/*.md / docs/verification/requirem
 - ProcessorDomain: 4 domains with expected model/arch/backend/core counts; capability manifest includes TCG
   caveats; unsupported control returns explicit error (no fake execution).
 - AutoVSocTop: startup rejects invalid config; dump output stable; legacy `DeviceMap`/bridge wiring regression.
-- Integration contracts: manifest-driven proxy descriptors validate base/size/alignment/ID/IRQ-mapping and dump
-  deterministically; duplicate/reserved/colliding device IDs rejected; reserved legacy IDs 1–6/20/90/500 cannot
-  be reallocated; new group IDs validated unique. IRQ aggregator maps 8 legacy wires exactly and rejects/returns
-  unavailable for unproven new wires. Control client returns explicit `UNSUPPORTED` until QEMU endpoint exists.
-- Address-map/QEMU drift test: `make check-manifests` regenerates both generated headers from
-  `configs/soc_address_map.json` and diffs checked-in artifacts; catches injected drift (changed base/size,
-  wrong schema/manifest version/hash, QEMU baseline commit mismatch); compares QEMU `autovsoc-v1.h` and
-  legacy `DeviceMap` constants; checks manifest DRAM size equals actual QEMU RAM size and memory ownership
-  schema rejects contradictory/duplicate backing and CPU-visible new SystemC regions without a QEMU mapping.
+- Integration contracts: manifest-driven proxy descriptors reference `region_id` and validate resolution to
+  `soc_address_map.json` (base/size/alignment/ID/IRQ-mapping) and dump deterministically; `ip_manifest.json`
+  entries containing `mmio_base`/`mmio_size` or unresolved/duplicate region IDs are rejected; duplicate/
+  reserved/colliding device IDs rejected; reserved legacy IDs 1–6/20/90/500 cannot be reallocated; new group
+  IDs validated unique.
+- MMIO access-width contract tests (P0-1): proxy-mock/register-bank tests verify aligned 32-bit LOW/HIGH pair
+  semantics (LOW write stages, HIGH commits side-effect once, little-endian, LOW read latches HIGH snapshot),
+  guest 64-bit access split into two 32-bit LOW→HIGH transactions, 8/16-bit/unaligned rejection; legacy 4-byte
+  ABI tests unchanged. Real QEMU guest 32/64-bit access verification is QWP-1 qtest (Phase 5.5).
+- IRQ aggregator maps 8 legacy wires exactly and rejects/returns unavailable for unproven new wires; polling
+  path (no new wires/QWP-2) is valid. Control client returns explicit `UNSUPPORTED` until QWP-3; tests verify
+  QEMU `HALT`/`RESET` results are never labeled as power removal/retention and `POWER_STATE_REQUEST` stays in
+  SystemC `PowerDomainRegistry`, not QEMU control.
+- Address-map/QEMU drift test (P1-3): `make check-manifests --qemu-src "$QEMU_CHECKOUT"` (or env
+  `QEMU_CHECKOUT`, no hard-coded developer path) verifies pinned QEMU checkout commit equals manifest
+  `qemu_compat.baseline_commit`/recorded QWP commit, regenerates both generated headers from
+  `configs/soc_address_map.json` (+ `ip_manifest.json` region references) and diffs checked-in artifacts;
+  catches injected drift (changed base/size, wrong schema/manifest version/hash, missing/wrong env path or
+  QEMU commit mismatch); compares pinned QEMU `autovsoc-v1.h` and legacy `DeviceMap` constants; checks
+  manifest DRAM size equals actual QEMU RAM size; memory ownership schema rejects contradictory/duplicate
+  backing and CPU-visible new SystemC regions without a QEMU mapping.
 - QWP boundary: Phase 1 tests change/remove simulated QEMU endpoints and assert SystemC calls return explicit
   `UNSUPPORTED`/gated status; no Phase 1 test edits or requires QEMU source changes; new devices are not
-  reported guest-visible until QWP gate passes.
+  reported guest-visible until QWP gate passes (QWP-1 for new group/SMMU MMIO window).
 
 Existing gates: `make clean && make -j4`, 5 existing test binaries, QEMU 37/37 qtests (rebuilt QEMU from Phase 0).
 
@@ -203,10 +233,12 @@ Existing gates: `make clean && make -j4`, 5 existing test binaries, QEMU 37/37 q
 
 - Clean build; all existing and new tests pass; QEMU 37/37 pass; legacy ABI bases/IDs/wires unchanged.
 - Startup validation rejects every Appendix B invalid case; effective config deterministic/dumpable.
-- Integration-contract artifacts (device-ID namespace, proxy/IRQ/control manifest contracts, address-map
-  single-manifest generator + generated headers + CI drift test, memory ownership/accessibility schema)
-  implemented and tested; zero QEMU source edits in Phase 1; no new QEMU-visible device claimed without its
-  QWP qtest pass; control endpoint returns explicit `UNSUPPORTED` until QWP-3.
+- Integration-contract artifacts (device-ID namespace, proxy/IRQ/control manifest contracts, 32-bit LOW/HIGH
+  access-width contract with proxy-mock 32/64-bit tests, address-map single-manifest generator with
+  `region_id`-only IP manifest + pinned-QEMU-checkout CI drift test using env/CLI paths, memory ownership/
+  accessibility schema) implemented and tested; zero QEMU source edits in Phase 1; no new QEMU-visible device
+  claimed without its QWP qtest pass; control endpoint returns explicit `UNSUPPORTED` until QWP-3 and never
+  reports HALT/RESET as power removal; SystemC power-domain registry remains separate owner of power state.
 - Phase 0 docs updated with Phase 1 results/limitations; no Phase 2 memory/fabric/SMMU implementation started.
 - Stop after Phase 1 for architecture review; Phase 2 entry criteria: Phase 1 green, `qemu_direct` manifest
   recorded, Phase 0/1 docs accepted, decision on MemoryService/QemuRamBackend ownership.

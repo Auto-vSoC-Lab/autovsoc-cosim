@@ -29,6 +29,8 @@ Columns: spec reference → requirement/feature → source component → tests �
 Plan-level acceptance/traceability is maintained in
 `docs/implementation-plan/20-hybrid-soc-integration-contracts.md` §8–§11. These rows are **planned**, not
 executed evidence; implementation phases replace them with executed test names/results.
+Phase 0/1 executed evidence is recorded in `docs/verification/phase0-feasibility-report.md` and
+`docs/verification/phase1-platform-report.md`.
 
 | Plan item | Requirement | Planned test / evidence | Authoritative plan |
 |---|---|---|---|

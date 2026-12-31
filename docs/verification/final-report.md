@@ -163,6 +163,38 @@ Functional immediate read-after-write compatibility is exercised by the SystemC 
   Makefile includes dependency files for all five test binaries; legacy include-path
   migration documented in README and architecture overview.
 
+## 8b. Follow-up hardening verification
+
+Tested commit: `3ff0e231486dd964e7a1be73d372b0b0d0149aaa`
+(branch `feature/ip-centric-ip-subsystems`, tree clean after commit)
+
+Commands and results (WSL, `/mnt/d/Auto-vSoC-Lab/autovsoc-cosim`):
+
+- `make BUILD=/home/duoq/autovsoc-cosim-repo-build clean` — exit 0 (build dir removed).
+- `make BUILD=/home/duoq/autovsoc-cosim-repo-build -j4` — exit 0, binary produced.
+  Compiler warnings: 162 total, all in vendored `third_party/libsystemctlm-soc/...`
+  (unused-parameter warnings); zero warnings in first-party `src/`, `include/`, `tests/`.
+- `make BUILD=/home/duoq/autovsoc-cosim-repo-build test` — exit 0:
+  `test_common`, `test_secure`, `test_isp`, `test_ldc`, `test_sip` all PASS.
+- QEMU qtests:
+  `QTEST_QEMU_BINARY=/home/duoq/autovsoc-build/qemu-system-aarch64 AUTOVSOC_SC_BIN=/home/duoq/autovsoc-cosim-repo-build/autovsoc-cosim /home/duoq/autovsoc-build/tests/qtest/autovsoc-v1-test`
+  — 37/37 `ok`.
+- Incremental dependency test: after `touch include/common/ip_state.h
+  include/ips/sip/sip_registers.h`, `make ... -j4` rebuilt the dependent app objects
+  (`cosim_top.o`, `isp_ip.o`, `ldc_ip.o`, `sip_ip.o`, `bootctrl_module.o`,
+  `sip_registers.o`, `sip_scheduler.o`); `make ... test` rebuilt all five test objects and
+  all tests passed.
+
+New coverage added for this pass:
+
+- `test_sip`: `test_timed_commit_and_reset` (reset during read latency, processing latency,
+  DMA-write latency, completion; LOAD_KEY pending vault update) and
+  `test_dma_read_mutation_timing` (source buffer mutated during modeled read latency for
+  SHA-256 and LOAD_KEY).
+- `test_common`: subtraction-based `DmaChannel::range_ok` boundaries (`2^32`, `2^32-1`,
+  `UINT64_MAX`, `SIZE_MAX`), `SecureBuffer` cleanse/resize/move checks, `COMMAND` `WO_R`
+  register metadata check.
+
 ## 9. Known limitations / TBDs
 
 See `../architecture/limitations.md` (no cycle accuracy, legacy Remote-Port boundary,

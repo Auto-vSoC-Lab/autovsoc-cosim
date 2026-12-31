@@ -31,7 +31,8 @@ Plan-level acceptance/traceability is maintained in
 executed evidence; implementation phases replace them with executed test names/results.
 Phase 0/1 executed evidence is recorded in `docs/verification/phase0-feasibility-report.md` and
 `docs/verification/phase1-platform-report.md`; Phase 2 MemoryService evidence is in
-`docs/architecture/memory-service.md` (`build/test_memory`).
+`docs/architecture/memory-service.md` (`build/test_memory`); Phase 3 DMA fabric evidence is in
+`docs/architecture/dma-fabric-contract.md` (`build/test_fabric`).
 
 | Plan item | Requirement | Planned test / evidence | Authoritative plan |
 |---|---|---|---|

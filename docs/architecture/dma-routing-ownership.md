@@ -39,3 +39,11 @@ DMA Fabric owns ingress/translation/queue/WRR and NoC/link `T_fabric_transfer_ns
 Phase 5 DRAM controller owns ACT/PRE/RCD/RP, bank scheduling/queue, turnaround and DRAM data burst inside
 `T_target_service_ns` (counted once). Remote-Port transport delay is not separately modeled and follows the
 Phase 0 time-sync policy.
+
+## Phase 3 implementation status
+
+`include/interconnect/dma_fabric.h` and `src/interconnect/dma_fabric.cpp` implement the pipeline with stage-2/3/4/6
+hooks (`DmaFirewallHook`/`DmaSmmuHook`/`PostTranslationPolicy`, defaults ALLOW/BYPASS/ALLOW), payload
+refcount/lifetime, 4 KiB/region/beat split, bounded queue admission and WRR. `tests/fabric/test_fabric.cpp`
+covers stage order, hook denial no-side-effect, partial error accounting, queue-full and timing formula. Legacy
+IPs remain on their existing path pending QWP-4 migration.

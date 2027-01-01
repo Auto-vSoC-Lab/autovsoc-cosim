@@ -26,6 +26,9 @@ inline const DmaMasterConfig *dma_master_table()
         {"display_dma", 0, "SystemC direct display master", 6, 0x040},
         {"codec_dma", 0, "SystemC direct codec master", 7, 0x050},
         {"system_dmac", 0, "Phase 7 System DMAC master", 8, 0x002},
+        {"pcie_dma", 0, "PCIe endpoint master", 9, 0x080},
+        {"ethernet_dma", 0, "Ethernet descriptor master", 10, 0x090},
+        {"ufs_dma", 0, "UFS host master", 11, 0x0a0},
         {"sail_dmac", 0, "SAIL fabric master", 12, 0x060},
         {"scp_dma", 0, "SCP fabric master", 13, 0x070},
     };
@@ -34,7 +37,7 @@ inline const DmaMasterConfig *dma_master_table()
 
 inline size_t dma_master_count()
 {
-    return 10;
+    return 13;
 }
 
 inline const DmaMasterConfig *find_dma_master(const char *name)

@@ -1,6 +1,6 @@
 # Hybrid SoC Phase 10 — High-speed IO and remaining peripherals
 
-Status: planned (gated; not authorized until Phase 5.5 and Phase 3/4/7 interfaces accepted)
+Status: implemented and verified reduced hardware-local/test-only models (2027-01-01; `build/test_hsio`, `build/test_peripheral`, `docs/ip-specs/{hsio,peripherals}.md`; QEMU owners unchanged)
 Depends on: Phase 3 fabric, Phase 4 SMMU/firewall, Phase 7 clock/power/reset/IRQ/timestamp; not Phase 9
 Spec: spec §8.7, §8.10, §16 Phase 10, §14.3/14.4
 

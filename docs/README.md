@@ -53,11 +53,14 @@ docs/
 │   ├── display-media.md          Phase 8 GPU/DPU/Codec/DSC/eDP/SLC reduced models
 │   ├── sail.md                   Phase 9 DCLS/Safety Monitor/SAIL reduced model
 │   ├── scp.md                    Phase 9 SCP/PVT reduced model
+│   ├── hsio.md                  Phase 10 PCIe/UFS/Ethernet/CAN/PTP reduced models
+│   ├── peripherals.md           Phase 10 I2C/SPI/GPIO/WDT/timer/pinmux/IO-DMAC
 │   └── rtl-readiness.md          gap checklist: what transfers to RTL, what is missing, sign-off criteria
 ├── register-maps/                normative QEMU-visible ABI
 │   ├── hsm.md  isp.md  ldc.md  trng.md  secdebug.md  bootctrl.md  remote-port.md
 │   ├── npu.md  gpu.md  dpu.md  codec.md  dsc_edp.md  (Phase 8 test-only maps)
 │   ├── dcls.md  safety-monitor.md  scp.md  (Phase 9 test-only maps)
+│   ├── pcie.md  ufs.md  ethernet.md  can.md  ptp.md  peripherals.md  (Phase 10)
 ├── verification/
 │   ├── baseline-report.md        Phase 0 executed evidence + provenance
 │   ├── phase0-feasibility-report.md  Phase 0 rebuild/test evidence, conflicts, open gate

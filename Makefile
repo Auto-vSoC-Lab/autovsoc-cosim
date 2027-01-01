@@ -29,7 +29,9 @@ CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/ips/system/*.cpp) \
 	$(wildcard src/ips/npu/*.cpp) \
 	$(wildcard src/ips/display/*.cpp) \
-	$(wildcard src/ips/safety/*.cpp)
+	$(wildcard src/ips/safety/*.cpp) \
+	$(wildcard src/ips/hsio/*.cpp) \
+	$(wildcard src/ips/peripheral/*.cpp)
 COSIM_SRCS := src/cosim_top.cpp
 
 RP_C := remote-port-proto.c remote-port-sk.c safeio.c
@@ -65,6 +67,8 @@ TEST_BINS += $(BUILD)/test_npu
 TEST_BINS += $(BUILD)/test_display
 TEST_BINS += $(BUILD)/test_sail
 TEST_BINS += $(BUILD)/test_scp
+TEST_BINS += $(BUILD)/test_hsio
+TEST_BINS += $(BUILD)/test_peripheral
 
 all: $(BIN)
 
@@ -130,6 +134,12 @@ $(BUILD)/test_sail.o: tests/safety/test_sail.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_scp.o: tests/system/test_scp.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_hsio.o: tests/hsio/test_hsio.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_peripheral.o: tests/peripheral/test_peripheral.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
@@ -198,6 +208,12 @@ $(BUILD)/test_sail: $(CORE_OBJS) $(BUILD)/test_sail.o
 $(BUILD)/test_scp: $(CORE_OBJS) $(BUILD)/test_scp.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
+$(BUILD)/test_hsio: $(CORE_OBJS) $(BUILD)/test_hsio.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
+$(BUILD)/test_peripheral: $(CORE_OBJS) $(BUILD)/test_peripheral.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -222,6 +238,8 @@ endif
 	$(BUILD)/test_display
 	$(BUILD)/test_sail
 	$(BUILD)/test_scp
+	$(BUILD)/test_hsio
+	$(BUILD)/test_peripheral
 
 check-manifests:
 	python3 tools/socmap_gen.py --check
@@ -238,6 +256,7 @@ clean:
 	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d $(BUILD)/test_fabric.d \
 	$(BUILD)/test_smmu.d $(BUILD)/test_dram.d $(BUILD)/test_camera_pipeline.d \
 	$(BUILD)/test_system_control.d $(BUILD)/test_npu.d $(BUILD)/test_display.d \
-	$(BUILD)/test_sail.d $(BUILD)/test_scp.d
+	$(BUILD)/test_sail.d $(BUILD)/test_scp.d $(BUILD)/test_hsio.d \
+	$(BUILD)/test_peripheral.d
 
 .PHONY: all test check-manifests deps clean

@@ -114,6 +114,10 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   R52/M85 CPU execution, safety/SCP SRAM, GIC/NVIC, timers/WDT and mailbox. DCLS is Level 1 abstract
   comparator only (Level 2 real-CPU observation returns explicit `UNSUPPORTED`); TCM layout gap remains;
   Phase 7 MHU/clock/reset/power/PLL/timestamp are reused, no duplicate infrastructure.
+- Phase 10 HSIO/peripheral models are reduced hardware-local/test-only (`hsio_sc`/`periph_sc`); QEMU remains
+  owner of GPEX/CANFD/LAN9118/I2C/SPI/GPIO/timers/WDT/UART and all existing windows/IRQs. Protocol-level
+  abstractions only: no analog PHY/SGMII/PIPE/M-PHY, full PCIe config/MSI-X, UFS backend, CAN waveform, PTP
+  servo or host TAP/socket backend; unsupported operations return explicit errors.
 - Legacy QEMU master 2/3 route remains active only until the guest writes the SystemC SMMU MMIO block; after
   activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
   cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort

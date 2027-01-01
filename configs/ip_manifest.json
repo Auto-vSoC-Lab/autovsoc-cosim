@@ -1,5 +1,15 @@
 {
   "schema_version": 1,
   "manifest_version": "1",
-  "groups": []
+  "groups": [
+    {
+      "group_id": 100,
+      "name": "smmu",
+      "rp_device_id": 100,
+      "region_id": "smmu_sc",
+      "owner": "systemc",
+      "reset_domain": "app",
+      "qtest_group": "qwp1-smmu"
+    }
+  ]
 }

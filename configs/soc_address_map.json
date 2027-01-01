@@ -4,6 +4,7 @@
   "qemu_compat": {
     "baseline_commit": "2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4",
     "min_commit": "2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4",
+    "qwp_commit": "23090de879d4a3f96c4ae5e1c129612d643dd7d1",
     "qemu_constants_header": "include/hw/arm/autovsoc/autovsoc-v1.h"
   },
   "regions": [
@@ -21,6 +22,7 @@
     {"id":"legacy_dev_4","region":"BootCtrl proxy","base":"0x10008000","size":"0x1000","kind":"device","owner":"systemc","cpu_access":"rw","dma_access":"none","backend":"legacy_proxy","security_policy":"secure","reset_policy":"security","mapping_owner":"qemu_legacy_proxy","qemu_constant":"AUTOVSOC_V1_BOOTCTRL_BASE"},
     {"id":"legacy_dev_5","region":"ISP proxy","base":"0x22100000","size":"0x1000","kind":"device","owner":"systemc","cpu_access":"rw","dma_access":"none","backend":"legacy_proxy","security_policy":"none","reset_policy":"video","mapping_owner":"qemu_legacy_proxy","qemu_constant":"AUTOVSOC_V1_ISP_BASE"},
     {"id":"legacy_dev_6","region":"LDC proxy","base":"0x22200000","size":"0x1000","kind":"device","owner":"systemc","cpu_access":"rw","dma_access":"none","backend":"legacy_proxy","security_policy":"none","reset_policy":"video","mapping_owner":"qemu_legacy_proxy","qemu_constant":"AUTOVSOC_V1_LDC_BASE"},
+    {"id":"smmu_sc","region":"SystemC SMMU guest MMIO","base":"0x22300000","size":"0x1000","kind":"device","owner":"systemc","cpu_access":"rw","dma_access":"none","backend":"generic_proxy","security_policy":"none","reset_policy":"app","mapping_owner":"qemu_generic_proxy","qemu_constant":"AUTOVSOC_V1_SMMU_SC_BASE"},
     {"id":"gic_ap","region":"AP GICv3","base":"0x11000000","size":"0x100000","kind":"device","owner":"qemu","cpu_access":"rw","dma_access":"none","backend":"qemu_device","security_policy":"none","reset_policy":"app","mapping_owner":"qemu_machine","qemu_constant":"AUTOVSOC_V1_AP_GICD_BASE"},
     {"id":"gic_safety","region":"Safety GICv3","base":"0x13000000","size":"0x100000","kind":"device","owner":"qemu","cpu_access":"rw","dma_access":"none","backend":"qemu_device","security_policy":"none","reset_policy":"sail","mapping_owner":"qemu_machine","qemu_constant":"AUTOVSOC_V1_SAFETY_GICD_BASE"},
     {"id":"smmu_poc","region":"QEMU SMMUv3 POC","base":"0x12000000","size":"0x20000","kind":"device","owner":"qemu","cpu_access":"rw","dma_access":"none","backend":"qemu_device","security_policy":"none","reset_policy":"por","mapping_owner":"qemu_machine","qemu_constant":"AUTOVSOC_V1_SMMU_BASE"},

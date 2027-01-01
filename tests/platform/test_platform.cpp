@@ -265,21 +265,23 @@ static void test_manifest_and_top()
     CHECK(SocAddressMap::load_manifest("configs/soc_address_map.json", map, &err));
     ProxyManifest pm;
     CHECK(pm.load("configs/ip_manifest.json", map, &err));
-    CHECK(pm.entries().empty());
+    CHECK(pm.entries().size() == 1);
+    CHECK(pm.find(100) != nullptr);
+    CHECK(pm.find(100)->region_id == "smmu_sc");
 
     ProxyManifestEntry e;
-    e.group_id = 100;
-    e.name = "smmu";
-    e.rp_device_id = 100;
+    e.group_id = 101;
+    e.name = "extra";
+    e.rp_device_id = 101;
     e.region_id = "legacy_dev_1";
     e.owner = "systemc";
     e.reset_domain = "security";
-    e.qtest_group = "qwp1-smmu";
+    e.qtest_group = "qwp1-extra";
     CHECK(pm.add_entry(e, map, &err));
-    CHECK(pm.find(100) != nullptr);
+    CHECK(pm.find(101) != nullptr);
     CHECK(!pm.add_entry(e, map, &err));
-    e.group_id = 101;
-    e.rp_device_id = 101;
+    e.group_id = 102;
+    e.rp_device_id = 102;
     e.region_id = "missing_region";
     CHECK(!pm.add_entry(e, map, &err));
 
@@ -295,7 +297,7 @@ static void test_manifest_and_top()
     AutoVSocTop top;
     CHECK(top.initialize_defaults(&err));
     CHECK(top.validate(&err));
-    CHECK(top.devices.entries().size() == 6);
+    CHECK(top.devices.entries().size() == 7);
     CHECK(top.address_map.validate_legacy(&err));
     std::string d1 = top.dump();
     AutoVSocTop top2;

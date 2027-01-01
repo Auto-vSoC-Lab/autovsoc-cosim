@@ -34,7 +34,10 @@ Phase 0/1 executed evidence is recorded in `docs/verification/phase0-feasibility
 `docs/architecture/memory-service.md` (`build/test_memory`); Phase 3 DMA fabric evidence is in
 `docs/architecture/dma-fabric-contract.md` (`build/test_fabric`); Phase 4 SystemMMU core evidence is in
 `docs/architecture/smmu-contract.md` (`build/test_smmu`); Phase 5 DRAM controller evidence is in
-`docs/architecture/dram-controller.md` (`build/test_dram`).
+`docs/architecture/dram-controller.md` (`build/test_dram`); Phase 5.5 bootable slice/QWP evidence is in
+`docs/verification/phase5.5-report.md` (`firmware/hybrid_slice`, `tests/e2e/test_hybrid_slice.py`, QEMU
+`qwp1-smmu-mmio`/`qwp1-cap-off-fallback`/`qwp4-pretranslated-dma`; 11/11 standalone tests, 40/40 qtests,
+2 deterministic e2e runs per profile).
 
 | Plan item | Requirement | Planned test / evidence | Authoritative plan |
 |---|---|---|---|
@@ -63,3 +66,4 @@ Phase 0/1 executed evidence is recorded in `docs/verification/phase0-feasibility
 | Stage-6 PostTranslationPolicy hook | Named hook present from Phase 3 after stage-5 PA decode/before PA region split, default ALLOW; Phase 4 replaces; no PA policy before PA | `test_fabric` hook position/order; `test_smmu` PA-region denial/no side effect | `11`, `12`, `20` §4.2–4.3 |
 | Multi-CPU/incomplete LOW/HIGH + requester transport | 16-bit requester_id distinct from master_id/StreamID; QWP-1 derives MemTxAttrs.requester_id or current_cpu cpu_index+1 (APP vCPU0/1 distinct) else 0; HELLO `CAP_BUSACCESS_EXT_REQUESTER_ID=5` + packet extension in cosim lib/QEMU fork; legacy v4.x fallback 0/no multi-CPU claim; split LOW/HIGH pair same requester_id/order; per-requester staging/snapshot; incomplete LOW discarded; HIGH without LOW `INCOMPLETE_PAIR` | Phase 1 proxy-mock + `test_smmu` multi-requester/incomplete-pair/snapshot tests; QWP-1 qtest capability present/absent, two APP vCPU distinct IDs, split-pair same ID, legacy tests unchanged | `20` §1.1.1–1.1.2/§1.7, `09`, `12`, `21` |
 | QWP qtest split consistency | QWP-1 tests generic proxy/ID/MMIO/requester/IP-local IRQ status/W1C only; QWP-2 owns new IRQ wire delivery; QWP-3 owns CPU execution/reset control; legacy dev90 reset/dev500 IRQ need no QWP-2/3; manifest qtest_group records owning QWP | QWP-1/2/3 separate qtests; legacy 37 qtests unchanged; manifest drift test validates QWP ownership | `20` §1.6/§1.7 |
+| Phase 5.5 bootable slice (executed) | Real AArch64 guest firmware under QEMU TCG drives MMIO→SystemC IP→fabric/SMMU/DRAM→QEMU RAM→IRQ→CPU verify; QWP-1 guest SMMU MMIO/requester_id isolation; QWP-4 direct DMA; mandatory SMMU programming sequence/stale TLB/invalid commands; non-identity translation; fault/no-side-effect; guest GICv3 legacy dev500 IRQ; timed async progress; APP reset cancellation; simulation cache visibility; repeatability | `firmware/hybrid_slice/` + `tests/e2e/test_hybrid_slice.py`: `SLICE_RESULT PASS` (functional & timed, 2 deterministic runs each); QEMU qtests `qwp1-smmu-mmio`, `qwp1-cap-off-fallback`, `qwp4-pretranslated-dma`; `docs/verification/phase5.5-report.md`; 11/11 standalone + 40/40 qtests | `21`, `20` §1.7/§5 | verified |

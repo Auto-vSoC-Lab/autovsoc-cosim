@@ -8,6 +8,7 @@
 #include "interconnect/firewall.h"
 #include "smmu/descriptor.h"
 #include "smmu/system_mmu.h"
+#include "smmu/smmu_registers.h"
 #include "memory/sparse_memory.h"
 
 using namespace autovsoc;
@@ -68,6 +69,14 @@ static void map_page(WalkerRam &ram, uint32_t l2_index, uint64_t leaf)
     ram.write64(0x10000000ull + 0 * 8, encode_table_descriptor(0x10002000ull));
     ram.write64(0x10002000ull + 0 * 8, encode_table_descriptor(0x10003000ull));
     ram.write64(0x10003000ull + l2_index * 8ull, leaf);
+}
+
+static void map_page_at(WalkerRam &ram, uint64_t base, uint32_t l2_index,
+                        uint64_t leaf)
+{
+    ram.write64(base, encode_table_descriptor(base + 0x2000));
+    ram.write64(base + 0x2000, encode_table_descriptor(base + 0x3000));
+    ram.write64(base + 0x3000 + l2_index * 8ull, leaf);
 }
 
 static DmaAttributes attrs(DmaAccessType access = DmaAccessType::Read,
@@ -333,6 +342,110 @@ static void test_firewall_and_fabric_integration()
     CHECK(fabric.submit(req).error == DmaError::ConfigError);
 }
 
+static void test_guest_mmio_registers()
+{
+    WalkerRam ram;
+    const uint64_t table_base = 0x81000000ull;
+    const uint64_t strtab_base = 0x82000000ull;
+    const uint16_t stream = 0x10;
+    map_page_at(ram, table_base, 2,
+                encode_leaf_descriptor(0x80000000ull, true, true, true,
+                                       true, true));
+    uint64_t rec = strtab_base + (uint64_t)stream * 64ull;
+    ram.write64(rec + 0x00, 0xf5ull);
+    ram.write64(rec + 0x08, table_base);
+    ram.write64(rec + 0x10, table_base);
+    ram.write64(rec + 0x18, 0x4000ull);
+    ram.write64(rec + 0x20, 0ull);
+
+    SystemMmu mmu;
+    mmu.set_walker_memory(&ram);
+    SmmuRegisters regs(&mmu);
+    auto rd = [&](uint32_t off, uint16_t rid) {
+        return regs.read_reg_req(off, rid);
+    };
+    auto wr = [&](uint32_t off, uint32_t v, uint16_t rid) {
+        regs.write_reg_req(off, v, rid);
+    };
+    auto wr64 = [&](uint32_t off, uint64_t v, uint16_t rid) {
+        wr(off, (uint32_t)v, rid);
+        wr(off + 4, (uint32_t)(v >> 32), rid);
+    };
+    auto poll = [&](uint16_t rid) {
+        uint32_t st;
+        unsigned guard = 0;
+        do {
+            st = rd(0x30, rid);
+        } while ((st & 1u) && ++guard < 8);
+        return st;
+    };
+
+    wr(0x000, 1, 1);
+    wr64(0x008, strtab_base, 1);
+    wr(0x010, 64 * 256, 1);
+    wr(0x018, ((uint32_t)stream << 16) | 2u, 1);
+    wr(0x01c, 0, 1);
+    uint32_t st = poll(1);
+    CHECK((st & 3u) == 0);
+
+    uint64_t pa = 0;
+    FaultReason reason = FaultReason::None;
+    DmaAttributes a = attrs(DmaAccessType::Write, SecurityState::NonSecure,
+                            PrivilegeLevel::Privileged, 1, stream);
+    CHECK(mmu.translate_addr_for_requester(stream, 0x2000, 4, a, 1, pa,
+                                           reason));
+    CHECK(pa == 0x80000000ull);
+
+    map_page_at(ram, table_base, 2,
+                encode_leaf_descriptor(0x80100000ull, true, true, true,
+                                       true, true));
+    CHECK(mmu.translate_addr_for_requester(stream, 0x2000, 4, a, 1, pa,
+                                           reason));
+    CHECK(pa == 0x80000000ull);
+    wr64(0x020, 0x2000ull, 1);
+    wr(0x028, 1, 1);
+    wr(0x018, ((uint32_t)stream << 16) | 3u, 1);
+    wr(0x01c, 0, 1);
+    st = poll(1);
+    CHECK((st & 3u) == 0);
+    CHECK(mmu.translate_addr_for_requester(stream, 0x2000, 4, a, 1, pa,
+                                           reason));
+    CHECK(pa == 0x80100000ull);
+
+    wr(0x018, ((uint32_t)stream << 16) | 2u, 1);
+    wr(0x01c, 0, 2);
+    uint32_t st2 = rd(0x30, 2);
+    CHECK((st2 & 2u) != 0);
+    CHECK(((st2 >> 8) & 0xfu) == 8u);
+    wr(0x01c, 0, 1);
+    st = poll(1);
+    CHECK((st & 3u) == 0);
+
+    wr(0x000, 0, 1);
+    CHECK(!mmu.translate_addr_for_requester(stream, 0x2000, 4, a, 1, pa,
+                                            reason));
+    CHECK(reason == FaultReason::SmmuDisabled);
+    uint32_t fs = rd(0x040, 1);
+    CHECK((fs & 1u) != 0);
+    uint32_t info = rd(0x048, 1);
+    CHECK((info & 0xfu) == 1u);
+    uint32_t iova_lo = rd(0x050, 1);
+    uint32_t iova_hi = rd(0x054, 1);
+    CHECK((((uint64_t)iova_hi << 32) | iova_lo) == 0x2000ull);
+    uint32_t snap = rd(0x070, 1);
+    CHECK((snap & (1u << 16)) != 0);
+    wr(0x040, 1, 2);
+    CHECK(!mmu.faults().first_fault_latched());
+    CHECK(!mmu.translate_addr_for_requester(stream, 0x3000, 4, a, 1, pa,
+                                            reason));
+    uint32_t iova2_lo = rd(0x050, 1);
+    CHECK(iova2_lo == 0x2000u);
+    wr(0x078, 1, 1);
+    CHECK((rd(0x070, 1) & (1u << 16)) == 0);
+    CHECK(rd(0x050, 1) == 0x3000u);
+    CHECK(rd(0x054, 1) == 0);
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -341,6 +454,7 @@ int sc_main(int argc, char **argv)
     test_translation_and_faults();
     test_fault_snapshot_lifecycle();
     test_firewall_and_fabric_integration();
+    test_guest_mmio_registers();
     if (failures) {
         std::fprintf(stderr, "SMMU TESTS FAILED: %d\n", failures);
         return 1;

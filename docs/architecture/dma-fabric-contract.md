@@ -45,9 +45,18 @@ Phase 3 installs fixed hook points for the canonical 9-stage pipeline.
 order, firewall/post-policy denial with no target side effect, SMMU hook translation, queue-full before target,
 target backend partial-progress error accounting, zero-length/null payload validation, and timing formula units.
 
+## Phase 5.5 migration status
+
+- `include/memory/fabric_secure_memory.h` adapts ISP/LDC/SIP `SecureMemory` DMA to the shared 9-stage
+  `DmaFabric` (`isp` stream `0x010`, `ldc` `0x011`, `sip` `0x012`). Once the guest writes the SystemC SMMU
+  MMIO block, all three IPs use `DmaFabric` → `SystemMmu` → `MemoryService`/`DramController` →
+  `QemuRamBackend` over the QWP-4 `master_id=0` direct route. Before activation the legacy QEMU master 2/3
+  path is preserved for legacy ABI qtests.
+- QWP-4 qtest `qwp4-pretranslated-dma` denies all QEMU DMA-fabric masters and proves SystemC DMA still reaches
+  QEMU guest RAM with zero QEMU fabric faults; guest firmware exercises the same path end-to-end.
+
 ## Limitations
 
-- Phase 3 has no real SystemMMU/firewall (hooks default allow/bypass); Phase 4 replaces them.
-- ISP/LDC/SIP migration to fabric is gated on QWP-4 per plan; current firmware/IP legacy path remains
-  functional and ABI-identical.
 - No cycle-accurate timing/coherency/ACE/CHI claim; no multi-QEMU coordination.
+- Fabric queues are transaction-accurate/synchronous (no concurrent bank/backpressure model beyond bounded
+  admission); DRAM concurrency remains the Phase 5 synchronous behavioral front-end limit.

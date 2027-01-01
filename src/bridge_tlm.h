@@ -22,6 +22,7 @@ enum {
     RP_DEV_BOOTCTRL = 4,
     RP_DEV_ISP = 5,
     RP_DEV_LDC = 6,
+    RP_DEV_SMMU = 100,
     RP_DEV_MEM = 20,
     RP_DEV_CTRL = 90,
     RP_WIRES_DEV = 500,
@@ -109,6 +110,75 @@ struct RegTlmBridge : sc_core::sc_module {
         } else {
             uint32_t v = bridge_load_le32(data);
             reg->write_reg(off, v);
+        }
+        trans.set_response_status(tlm::TLM_OK_RESPONSE);
+        if (on_access) {
+            on_access();
+        }
+        delay += autovsoc::ns_delay(timing ? timing->reg_access_ns : 0.0);
+    }
+};
+
+// New manifest-group register bridge: 32-bit aligned accesses with the
+// requester_id carried in the negotiated TLM extension (QWP-1).
+template <typename REGMOD>
+struct RequesterRegTlmBridge : sc_core::sc_module {
+    tlm_utils::simple_target_socket<RequesterRegTlmBridge<REGMOD>> sk;
+    REGMOD *reg;
+    uint64_t base;
+    uint64_t size;
+    std::function<void()> on_access;
+    const autovsoc::TimingParams *timing;
+
+    RequesterRegTlmBridge(sc_core::sc_module_name nm, REGMOD *r, uint64_t b,
+                          uint64_t sz, std::function<void()> cb = nullptr,
+                          const autovsoc::TimingParams *t = nullptr)
+        : sc_core::sc_module(nm), sk("sk"), reg(r), base(b), size(sz),
+          on_access(std::move(cb)), timing(t)
+    {
+        sk.register_b_transport(this, &RequesterRegTlmBridge::b_transport);
+    }
+
+    void b_transport(tlm::tlm_generic_payload &trans, sc_core::sc_time &delay)
+    {
+        uint64_t addr = trans.get_address();
+        unsigned int len = trans.get_data_length();
+        unsigned char *data = trans.get_data_ptr();
+        tlm::tlm_command cmd = trans.get_command();
+
+        if (cmd != tlm::TLM_READ_COMMAND && cmd != tlm::TLM_WRITE_COMMAND) {
+            trans.set_response_status(tlm::TLM_COMMAND_ERROR_RESPONSE);
+            return;
+        }
+        if (!reg || len != 4 || data == nullptr) {
+            trans.set_response_status(tlm::TLM_GENERIC_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_byte_enable_ptr() != nullptr ||
+            trans.get_byte_enable_length() != 0) {
+            trans.set_response_status(tlm::TLM_BYTE_ENABLE_ERROR_RESPONSE);
+            return;
+        }
+        if (trans.get_streaming_width() != 0 &&
+            trans.get_streaming_width() != len) {
+            trans.set_response_status(tlm::TLM_BURST_ERROR_RESPONSE);
+            return;
+        }
+        if ((addr & 3u) || size < len || addr < base ||
+            (addr - base) > (size - len)) {
+            trans.set_response_status(tlm::TLM_ADDRESS_ERROR_RESPONSE);
+            return;
+        }
+        genattr_extension *ga = nullptr;
+        trans.get_extension(ga);
+        uint16_t requester = ga ? ga->get_requester_id() : 0;
+        uint32_t off = static_cast<uint32_t>(addr - base);
+        if (cmd == tlm::TLM_READ_COMMAND) {
+            uint32_t v = reg->read_reg_req(off, requester);
+            bridge_store_le32(data, v);
+        } else {
+            uint32_t v = bridge_load_le32(data);
+            reg->write_reg_req(off, v, requester);
         }
         trans.set_response_status(tlm::TLM_OK_RESPONSE);
         if (on_access) {

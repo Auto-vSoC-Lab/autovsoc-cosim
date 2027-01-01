@@ -15,9 +15,7 @@ void FaultQueue::latch(const FaultRecord &record)
     if (late_count_ < 0xffffu) {
         late_count_++;
     }
-    if (late_count_ == 0xffffu) {
-        overflow_ = true;
-    }
+    overflow_ = true;
 }
 
 FaultSnapshot FaultQueue::snapshot(uint16_t requester_id)
@@ -27,11 +25,23 @@ FaultSnapshot FaultQueue::snapshot(uint16_t requester_id)
     if (s.epoch == 0) {
         s.epoch = 1;
     }
-    s.valid = latched_;
+    s.valid = true;
     s.record = record_;
     s.late_count = late_count_;
     s.overflow = overflow_;
     return s;
+}
+
+FaultSnapshot FaultQueue::peek(uint16_t requester_id) const
+{
+    auto it = snapshots_.find(requester_id);
+    return it == snapshots_.end() ? FaultSnapshot{} : it->second;
+}
+
+bool FaultQueue::has_valid_snapshot(uint16_t requester_id) const
+{
+    auto it = snapshots_.find(requester_id);
+    return it != snapshots_.end() && it->second.valid;
 }
 
 bool FaultQueue::release(uint16_t requester_id)

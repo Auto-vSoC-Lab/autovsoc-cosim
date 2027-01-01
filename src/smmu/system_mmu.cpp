@@ -33,6 +33,116 @@ bool SystemMmu::configure_stream(uint16_t stream_id, const SmmuContext &ctx,
     return streams_.configure(stream_id, ctx, err);
 }
 
+void SystemMmu::reset_transient()
+{
+    tlb_.invalidate_all();
+    streams_.reset_generations();
+    faults_.reset();
+    page_walks_ = 0;
+}
+
+bool SystemMmu::read_guest_context(uint16_t stream_id, SmmuContext &ctx,
+                                   FaultReason &reason) const
+{
+    reason = FaultReason::None;
+    if (!guest_mode_ || walker_mem_ == nullptr) {
+        reason = FaultReason::UnmappedStream;
+        return false;
+    }
+    if (strtab_bytes_ < 64 || (strtab_bytes_ & 63u) != 0 ||
+        (strtab_base_ & 0xfffu) != 0 ||
+        (uint64_t)stream_id >= (uint64_t)strtab_bytes_ / 64) {
+        reason = FaultReason::UnmappedStream;
+        return false;
+    }
+    uint64_t addr = strtab_base_ + (uint64_t)stream_id * 64ull;
+    if (addr >= kSmmuAddressLimit || 64 > kSmmuAddressLimit - addr) {
+        reason = FaultReason::WalkerRange;
+        return false;
+    }
+    uint8_t raw[64] = {};
+    if (!walker_mem_->read(addr, raw, sizeof raw)) {
+        reason = FaultReason::WalkerTargetError;
+        return false;
+    }
+    bool all_zero = true;
+    for (uint8_t b : raw) {
+        if (b != 0) {
+            all_zero = false;
+            break;
+        }
+    }
+    if (all_zero) {
+        reason = FaultReason::UnmappedStream;
+        return false;
+    }
+    auto rd64 = [&](unsigned off) {
+        uint64_t v = 0;
+        for (unsigned i = 0; i < 8; ++i) {
+            v |= (uint64_t)raw[off + i] << (8u * i);
+        }
+        return v;
+    };
+    uint64_t cfg = rd64(0);
+    uint64_t ttbr = rd64(8);
+    uint64_t wbase = rd64(16);
+    uint64_t wsize = rd64(24);
+    uint64_t widths = rd64(32);
+    for (unsigned off = 40; off < 64; ++off) {
+        if (raw[off] != 0) {
+            reason = FaultReason::DescriptorInvalid;
+            return false;
+        }
+    }
+    if ((cfg & ~0xffULL) != 0) {
+        reason = FaultReason::DescriptorInvalid;
+        return false;
+    }
+    uint32_t mode = (uint32_t)((cfg >> 1) & 3u);
+    if (mode == 3u) {
+        reason = FaultReason::DescriptorInvalid;
+        return false;
+    }
+    SmmuContext c;
+    c.enabled = (cfg & 1u) != 0;
+    c.mode = mode == 0u ? SmmuMode::Abort :
+             mode == 1u ? SmmuMode::Bypass : SmmuMode::Translate;
+    c.fiq_en = ((cfg >> 3) & 1u) != 0;
+    c.sec_allowed = (uint8_t)((cfg >> 4) & 3u);
+    c.r_perm = ((cfg >> 6) & 1u) != 0;
+    c.w_perm = ((cfg >> 7) & 1u) != 0;
+    if ((ttbr >> 40) != 0 || (ttbr & 0x1fffu) != 0 ||
+        (wbase >> 40) != 0 || (wbase & 0xfffu) != 0 ||
+        (wsize >> 40) != 0 || (wsize & 0xfffu) != 0 ||
+        (widths >> 16) != 0) {
+        reason = FaultReason::DescriptorInvalid;
+        return false;
+    }
+    uint32_t inw = (uint32_t)(widths & 0xffu);
+    uint32_t outw = (uint32_t)((widths >> 8) & 0xffu);
+    if (inw == 0) {
+        inw = 40;
+    }
+    if (outw == 0) {
+        outw = 40;
+    }
+    if (inw < 32 || inw > 40 || outw < 32 || outw > 40) {
+        reason = FaultReason::DescriptorInvalid;
+        return false;
+    }
+    c.ttbr = ttbr;
+    c.walker_base = wbase;
+    c.walker_size = wsize;
+    c.input_width = (uint8_t)inw;
+    c.output_width = (uint8_t)outw;
+    if (c.mode == SmmuMode::Translate && !validate_context(c, nullptr)) {
+        reason = FaultReason::DescriptorInvalid;
+        return false;
+    }
+    ctx = c;
+    return true;
+}
+
 bool SystemMmu::invalidate_all()
 {
     streams_.bump_all_generations();
@@ -42,8 +152,12 @@ bool SystemMmu::invalidate_all()
 
 bool SystemMmu::invalidate_context(uint16_t stream_id, std::string *err)
 {
-    if (stream_id >= StreamTable::kMaxStreams ||
-        streams_.find(stream_id) == nullptr) {
+    bool known = guest_mode_
+        ? (strtab_bytes_ >= 64 && (strtab_bytes_ & 63u) == 0 &&
+           (uint64_t)stream_id < (uint64_t)strtab_bytes_ / 64)
+        : (stream_id < StreamTable::kMaxStreams &&
+           streams_.find(stream_id) != nullptr);
+    if (!known) {
         if (err) *err = "unknown stream";
         return false;
     }
@@ -55,8 +169,12 @@ bool SystemMmu::invalidate_context(uint16_t stream_id, std::string *err)
 bool SystemMmu::invalidate_range(uint16_t stream_id, uint64_t iova,
                                  uint64_t pages, std::string *err)
 {
-    if (stream_id >= StreamTable::kMaxStreams ||
-        streams_.find(stream_id) == nullptr) {
+    bool known = guest_mode_
+        ? (strtab_bytes_ >= 64 && (strtab_bytes_ & 63u) == 0 &&
+           (uint64_t)stream_id < (uint64_t)strtab_bytes_ / 64)
+        : (stream_id < StreamTable::kMaxStreams &&
+           streams_.find(stream_id) != nullptr);
+    if (!known) {
         if (err) *err = "unknown stream";
         return false;
     }
@@ -96,6 +214,8 @@ void SystemMmu::record_fault(const SmmuContext *ctx, uint16_t stream_id,
                    ctx->mode == SmmuMode::Translate ? 1 :
                    ctx->mode == SmmuMode::Abort ? 2 : 3;
         rec.context_generation = streams_.generation(stream_id);
+    } else if (reason == FaultReason::SmmuDisabled) {
+        rec.mode = 3; /* disabled */
     }
     faults_.latch(rec);
 }
@@ -137,13 +257,27 @@ bool SystemMmu::translate_addr_for_requester(uint16_t stream_id, uint64_t iova,
         record_fault(nullptr, stream_id, iova, reason, attrs, 0, false);
         return false;
     }
-    if ((iova & 0xfffull) != 0 || length > kSmmuPageSize ||
+    /* Stage 3 splits at 4 KiB boundaries but the first segment of a
+     * transaction may start at a non-page-aligned offset. */
+    if (length > kSmmuPageSize ||
         static_cast<uint64_t>(length) > kSmmuPageSize - (iova & 0xfffull)) {
         reason = FaultReason::AddressSize;
         record_fault(nullptr, stream_id, iova, reason, attrs, 0, false);
         return false;
     }
-    const SmmuContext *ctx = streams_.find(stream_id);
+    SmmuContext guest_ctx;
+    const SmmuContext *ctx;
+    if (guest_mode_) {
+        FaultReason ctx_reason = FaultReason::None;
+        if (!read_guest_context(stream_id, guest_ctx, ctx_reason)) {
+            reason = ctx_reason;
+            record_fault(nullptr, stream_id, iova, reason, attrs, 0, false);
+            return false;
+        }
+        ctx = &guest_ctx;
+    } else {
+        ctx = streams_.find(stream_id);
+    }
     if (ctx == nullptr) {
         reason = FaultReason::UnmappedStream;
         record_fault(nullptr, stream_id, iova, reason, attrs, 0, false);

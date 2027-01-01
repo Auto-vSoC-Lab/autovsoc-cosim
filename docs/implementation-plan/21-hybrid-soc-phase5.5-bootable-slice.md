@@ -1,6 +1,9 @@
 # Hybrid SoC Phase 5.5 — Bootable Hybrid Vertical Slice (must-pass)
 
-Status: planned (gated; mandatory integration milestone after Phase 5, before Phase 6+)
+Status: implemented and verified (2027-01-01; see `docs/verification/phase5.5-report.md`; QEMU commit
+`23090de879d4a3f96c4ae5e1c129612d643dd7d1`; functional + timed guest runs pass deterministically)
+Evidence: `firmware/hybrid_slice/`, `tests/e2e/test_hybrid_slice.py`, QEMU qtests
+`qwp1-smmu-mmio`/`qwp1-cap-off-fallback`/`qwp4-pretranslated-dma`, 11/11 standalone + 40/40 qtests.
 Depends on: Phase 0–5 accepted and green (QEMU rebuild, config/address map/registries, MemoryService, DmaFabric,
 SystemMmu/firewall, DRAM controller) plus the required QWP(s) from `20-hybrid-soc-integration-contracts.md`
 §1.7: **QWP-1 mandatory** for the SMMU guest MMIO window, **QWP-4 mandatory** for pre-translated DMA to QEMU

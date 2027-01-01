@@ -92,9 +92,17 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   tested timed async progress are verified.
 - `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
   extension.
-- QWP-1..4 QEMU-side integration work packages are not implemented; new SystemC groups are not guest-visible.
-- MemoryService/DMA fabric/SystemMMU/DRAM controller core libraries are implemented and unit-tested (Phase
-  2–5); full guest-visible SMMU MMIO, QWP transport, legacy IP migration, and Phase 5.5 firmware remain open.
+- QWP-1 (generic proxy, 32/64-bit LOW/HIGH split, requester_id transport) and QWP-4 (master_id=0 direct
+  pre-translated route) are implemented in the QEMU fork (`23090de879d4a3f96c4ae5e1c129612d643dd7d1`) and
+  proven by qtests/guest firmware. QWP-2 (new IRQ wires) and QWP-3 (CPU execution/power-state control) are
+  not implemented and not required by Phase 5.5; new IP groups beyond SMMU remain non-guest-visible.
+- Phase 5.5 guest firmware and bootable slice pass (`docs/verification/phase5.5-report.md`): real AArch64
+  guest executes MMIO/DMA/IRQ/verify with SystemC fabric/SMMU/DRAM to QEMU RAM; cache visibility mode is
+  `simulation` (no hardware coherency claim); legacy dev500 8-wire IRQ and legacy reset are used.
+- Legacy QEMU master 2/3 route remains active only until the guest writes the SystemC SMMU MMIO block; after
+  activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
+  cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort
+  vectors.
 
 ## ABI / reset notes
 

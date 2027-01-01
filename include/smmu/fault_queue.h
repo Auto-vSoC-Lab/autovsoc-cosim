@@ -37,6 +37,8 @@ public:
     bool overflow() const { return overflow_; }
     void latch(const FaultRecord &record);
     FaultSnapshot snapshot(uint16_t requester_id);
+    FaultSnapshot peek(uint16_t requester_id) const;
+    bool has_valid_snapshot(uint16_t requester_id) const;
     bool release(uint16_t requester_id);
     void w1c_global();
     void reset();

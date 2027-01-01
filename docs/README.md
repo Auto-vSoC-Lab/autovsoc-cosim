@@ -54,6 +54,7 @@ docs/
 │   ├── baseline-report.md        Phase 0 executed evidence + provenance
 │   ├── phase0-feasibility-report.md  Phase 0 rebuild/test evidence, conflicts, open gate
 │   ├── phase1-platform-report.md     Phase 1 platform skeleton/test evidence and limits
+│   ├── phase5.5-report.md            Phase 5.5 bootable slice + QWP-1/QWP-4 evidence
 │   ├── requirements-to-tests.md  traceability matrix (living)
 │   └── final-report.md           Phase 5 engineering report (implemented)
 ├── implementation-plan/          Hybrid SoC plan set 07–21 (review branch)

@@ -32,11 +32,24 @@ matrix, BYPASS/ABORT/unknown/disabled, walker range fault, first-fault snapshot/
 Firewall+DmaFabric+SystemMmu integration (IOVA 0x2000 → PA 0x80000000, pre-IOVA/post-region denial no side
 effect).
 
-## Phase 4 limits / follow-up
+## Phase 5.5 guest MMIO extension
 
-- This is a reduced host-side model: guest MMIO register bank (`SMMU_*` registers, 32-bit LOW/HIGH access,
-  requester_id transport, INV_STATUS/FAULT register layout) and guest RAM StreamTable format are defined in
-  plan docs 12/20 but **not yet implemented**; QWP-1 is required for guest-visible SMMU MMIO.
-- No context cache implementation yet (generation model prepared); no full page table guest-memory test
-  through QemuRamBackend in this slice; walker uses a direct `WalkerMemory` test double.
-- ISP/LDC/SIP migration to SystemMmu remains gated on QWP-4; legacy path unchanged.
+- `include/smmu/smmu_registers.h`/`src/smmu/smmu_registers.cpp`: guest-visible `SMMU_*` register block
+  (`0x22300000`, QWP-1 proxy group dev 100), 32-bit aligned LOW/HIGH pairs, per-`requester_id` staging and
+  snapshot state, commit-on-HIGH `SMMU_INV_CMD`, BUSY/ERROR/ERROR_CODE status, fault snapshot epoch/release,
+  W1C scoping. `RequesterRegTlmBridge` carries the QWP-1 `CAP_BUSACCESS_EXT_REQUESTER_ID` value into the bank.
+- `SystemMmu` guest context path decodes the 64-byte memory-resident context record from guest RAM through the
+  dedicated direct `WalkerMemory` path (bypasses SMMU/firewall recursion). Context records are read on
+  translation (no decoded context cache); TLB entries remain generation-tagged.
+- Guest firmware (`firmware/hybrid_slice/`) proves the mandatory programming sequence, non-identity
+  translation, stale-TLB rejection after invalidation, invalid-command error paths, fault/no-side-effect,
+  per-vCPU requester isolation and legacy dev500/GICv3 IRQ delivery; see
+  `docs/verification/phase5.5-report.md`.
+
+## Limits / follow-up
+
+- Reduced custom model; no ARM SMMUv3 descriptor/register compatibility claim.
+- No optional decoded-context cache; no 8/16-bit guest data-abort vector test in firmware (QWP-1 host qtests
+  cover proxy width/alignment rejection).
+- Legacy QEMU route for ISP/LDC/SIP stays active until the guest writes the SystemC SMMU MMIO block; after
+  activation the shared SystemC fabric + SMMU + QemuRamBackend master_id=0 direct route is used.

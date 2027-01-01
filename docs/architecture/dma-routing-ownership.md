@@ -7,8 +7,8 @@ no double arbitration/timing/translation.
 
 | Path | Fabric owner | SMMU owner | QEMU Remote-Port master route | Notes |
 |---|---|---|---|---|
-| Legacy ISP/LDC before migration | QEMU `autovsoc-dma-fabric` | QEMU `arm-smmuv3` POC | 2/3 (unchanged) | Existing ABI/tests; SystemC has no fabric on this path. |
-| Migrated ISP/LDC through SystemC fabric | SystemC `DmaFabric` | SystemC `SystemMmu` (or explicit BYPASS) | Pre-translated/direct route required (QWP-4): option A `master_id=0` direct proven by source/qtest, or option B new manifest master route with qtest; never 2/3 | Decision D3/QWP-4 not implemented yet; migration gated. |
+| Legacy ISP/LDC compatibility before SMMU activation | QEMU `autovsoc-dma-fabric` | QEMU `arm-smmuv3` POC | 2/3 (unchanged) | Preserved for legacy qtests until guest writes SystemC SMMU MMIO block; ABI-identical. |
+| Migrated ISP/LDC/SIP through SystemC fabric | SystemC `DmaFabric` | SystemC `SystemMmu` (or explicit BYPASS) | **Option A passed**: `master_id=0` direct to `address_space_memory` (QWP-4 qtest + source proof; never 2/3) | Active after guest touches SystemC SMMU MMIO; `FabricSecureMemory` routes IP DMA through the 9-stage fabric; guest firmware proof in `docs/verification/phase5.5-report.md`. |
 | New NPU/GPU/DPU/Codec/camera masters | SystemC `DmaFabric` | SystemC `SystemMmu`/BYPASS | Same pre-translated/direct QWP-4 route | New logical master IDs/StreamIDs; no QEMU translation. |
 | CPU direct load/store/fetch | QEMU TCG memory path | QEMU CPU MMU | N/A | Bypasses SystemC fabric; `qemu_direct` documented. |
 | QEMU-native un-migrated masters (CSI/DPU/etc. while QEMU-owned) | QEMU | QEMU | QEMU internal | No SystemC ownership until owner transfer. |
@@ -45,13 +45,15 @@ Phase 0 time-sync policy.
 `include/smmu/system_mmu.h` implements the reduced MMU-L1 translation/TLB/fault model and `DmaSmmuHook`;
 `include/interconnect/firewall.h` implements stage-2 pre-translation and stage-6 physical-region policy.
 `tests/smmu/test_smmu.cpp` covers descriptor/walk/permission/invalidation/fault snapshot and
-firewall+SystemMmu+fabric integration. Guest MMIO register bank/QWP-1 transport and full guest-RAM StreamTable
-integration remain follow-up work; no ARM SMMUv3 compliance claim.
+firewall+SystemMmu+fabric integration. Phase 5.5 adds the guest MMIO register bank (`SmmuRegisters`), QWP-1
+requester transport, guest-RAM context records driven by real AArch64 firmware, and QWP-4 direct-route proof;
+see `docs/verification/phase5.5-report.md`. No ARM SMMUv3 compliance claim.
 
 ## Phase 3 implementation status
 
 `include/interconnect/dma_fabric.h` and `src/interconnect/dma_fabric.cpp` implement the pipeline with stage-2/3/4/6
 hooks (`DmaFirewallHook`/`DmaSmmuHook`/`PostTranslationPolicy`, defaults ALLOW/BYPASS/ALLOW), payload
 refcount/lifetime, 4 KiB/region/beat split, bounded queue admission and WRR. `tests/fabric/test_fabric.cpp`
-covers stage order, hook denial no-side-effect, partial error accounting, queue-full and timing formula. Legacy
-IPs remain on their existing path pending QWP-4 migration.
+covers stage order, hook denial no-side-effect, partial error accounting, queue-full and timing formula.
+Phase 5.5 completes the ISP/LDC/SIP fabric adapter (`FabricSecureMemory`) after QWP-4; the legacy QEMU route
+remains only as pre-activation compatibility for legacy ABI qtests.

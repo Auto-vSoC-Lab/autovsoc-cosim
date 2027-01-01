@@ -47,6 +47,7 @@ docs/
 │   ├── trng.md                   TRNG (separate device)
 │   ├── secdebug.md               SecDebug (separate device)
 │   ├── bootctrl.md               BootCtrl (separate device; uses HSM ABI)
+│   ├── camera-subsystem.md       Phase 6 camera/CSI/video SRAM test-only model
 │   └── rtl-readiness.md          gap checklist: what transfers to RTL, what is missing, sign-off criteria
 ├── register-maps/                normative QEMU-visible ABI
 │   ├── hsm.md  isp.md  ldc.md  trng.md  secdebug.md  bootctrl.md  remote-port.md

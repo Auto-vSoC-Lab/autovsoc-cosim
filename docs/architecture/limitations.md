@@ -99,6 +99,9 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - Phase 5.5 guest firmware and bootable slice pass (`docs/verification/phase5.5-report.md`): real AArch64
   guest executes MMIO/DMA/IRQ/verify with SystemC fabric/SMMU/DRAM to QEMU RAM; cache visibility mode is
   `simulation` (no hardware coherency claim); legacy dev500 8-wire IRQ and legacy reset are used.
+- Phase 6 camera/CSI/video SRAM models are SystemC test-only/hardware-local (QEMU remains CSI owner at
+  `0x22000000`; no guest-visible proxy/IRQ). Scope is bounded reduced camera pipeline; RAW12 support is
+  explicit scalar conversion only, no full ISP pipeline or analog PHY fidelity.
 - Legacy QEMU master 2/3 route remains active only until the guest writes the SystemC SMMU MMIO block; after
   activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
   cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort

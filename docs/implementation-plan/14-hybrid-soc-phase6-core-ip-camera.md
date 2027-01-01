@@ -1,6 +1,7 @@
 # Hybrid SoC Phase 6 — Core IP and camera integration
 
-Status: planned (gated; not authorized until Phase 5.5 bootable slice passes)
+Status: implemented/verified reduced test-only model (2027-01-01; `build/test_camera_pipeline`,
+`docs/ip-specs/camera-subsystem.md`; QEMU CSI owner unchanged, SystemC camera hardware-local/test-only)
 Depends on: Phase 2/3/4/5 and Phase 5.5 gate (`21-hybrid-soc-phase5.5-bootable-slice.md`); Phase 1 address map;
 existing ISP/LDC/SIP implementation
 Spec: spec §8.1, §8.4, §16 Phase 6, §14.4/14.6

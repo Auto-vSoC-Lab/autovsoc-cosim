@@ -7,12 +7,12 @@ Status: released reduced hybrid model documentation (2027-01-01).
 | Model | Auto-vSoC v1 hybrid SystemC/QEMU reduced model |
 | Cosim repository | `Auto-vSoC-Lab/autovsoc-cosim` branch `feature/hybrid-soc-phase2` |
 | Implementation commit | `5e4036579a9119f8d8b23063c55779716e6593f4` (Phases 0–10; Phase 11 docs commit follows) |
-| Phase 11 docs commit | `9c8c97685dc5e46a63411a6d9831071f0ee7d988` (follows `5e4036579a9119f8d8b23063c55779716e6593f4`) |
+| Phase 11 docs commit | `a4cac5ac9dbfe492193139a1bd7b2ed529cefe75` (follows `5e4036579a9119f8d8b23063c55779716e6593f4`) |
 | QEMU fork repository | `Auto-vSoC-Lab/qemu` branch `feature/autovsoc-v1` |
 | QEMU commit | `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` (baseline `2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4` + QWP-1/QWP-4 + guest sysctrl domain CPU-reset race fix) |
 | QEMU executable/version | `qemu-system-aarch64`, `11.2.50 (v11.2.0-371-gd28fa82a10)` |
 | QWP commits enabled | QWP-1 + QWP-4 = `23090de879d4a3f96c4ae5e1c129612d643dd7d1` (in final QEMU HEAD `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e`); QWP-2/QWP-3 not implemented/not required |
-| Remote-Port fork submodule | `third_party/libsystemctlm-soc` commit `75ca81c2f67b392b4346306b381c0ff5c2a7597e` |
+| Remote-Port fork submodule | `https://github.com/Auto-vSoC-Lab/libsystemctlm-soc.git` (`third_party/libsystemctlm-soc`) commit `75ca81c2f67b392b4346306b381c0ff5c2a7597e` |
 | SystemC | 2.3.4-Accellera (TLM 2.0) |
 | Compiler | GCC/g++ 13.3.0 (Ubuntu 24.04), C++17; AArch64 firmware GCC 13.3.1 |
 | Host OS / arch | Windows 10 x64 host + WSL Ubuntu 24.04 x86_64 build/test environment |

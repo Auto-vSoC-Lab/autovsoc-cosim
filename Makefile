@@ -25,7 +25,8 @@ CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/ips/ldc/*.cpp) \
 	$(wildcard src/ips/sip/*.cpp) \
 	$(wildcard src/ips/sip/engines/*.cpp) \
-	$(wildcard src/ips/video/*.cpp)
+	$(wildcard src/ips/video/*.cpp) \
+	$(wildcard src/ips/system/*.cpp)
 COSIM_SRCS := src/cosim_top.cpp
 
 RP_C := remote-port-proto.c remote-port-sk.c safeio.c
@@ -56,6 +57,7 @@ TEST_BINS += $(BUILD)/test_fabric
 TEST_BINS += $(BUILD)/test_smmu
 TEST_BINS += $(BUILD)/test_dram
 TEST_BINS += $(BUILD)/test_camera_pipeline
+TEST_BINS += $(BUILD)/test_system_control
 
 all: $(BIN)
 
@@ -106,6 +108,9 @@ $(BUILD)/test_dram.o: tests/memory/test_dram.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_camera_pipeline.o: tests/video/test_camera_pipeline.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_system_control.o: tests/system/test_system_control.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
@@ -159,6 +164,9 @@ $(BUILD)/test_dram: $(CORE_OBJS) $(BUILD)/test_dram.o
 $(BUILD)/test_camera_pipeline: $(CORE_OBJS) $(BUILD)/test_camera_pipeline.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
+$(BUILD)/test_system_control: $(CORE_OBJS) $(BUILD)/test_system_control.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -178,6 +186,7 @@ endif
 	$(BUILD)/test_smmu
 	$(BUILD)/test_dram
 	$(BUILD)/test_camera_pipeline
+	$(BUILD)/test_system_control
 
 check-manifests:
 	python3 tools/socmap_gen.py --check
@@ -192,6 +201,7 @@ clean:
 -include $(BUILD)/test_common.d $(BUILD)/test_secure.d $(BUILD)/test_isp.d \
 	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d $(BUILD)/test_platform.d \
 	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d $(BUILD)/test_fabric.d \
-	$(BUILD)/test_smmu.d $(BUILD)/test_dram.d $(BUILD)/test_camera_pipeline.d
+	$(BUILD)/test_smmu.d $(BUILD)/test_dram.d $(BUILD)/test_camera_pipeline.d \
+	$(BUILD)/test_system_control.d
 
 .PHONY: all test check-manifests deps clean

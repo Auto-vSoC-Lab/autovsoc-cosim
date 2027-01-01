@@ -50,6 +50,7 @@ bool IrqRouter::add_source(const IrqSource &source, std::string *err)
         }
     }
     sources_.push_back(source);
+    states_[source.source_id] = IrqSourceState{};
     return true;
 }
 
@@ -61,6 +62,64 @@ const IrqSource *IrqRouter::find(uint32_t source_id) const
         }
     }
     return nullptr;
+}
+
+bool IrqRouter::set_input(uint32_t source_id, bool high)
+{
+    const IrqSource *src = find(source_id);
+    if (!src) {
+        return false;
+    }
+    IrqSourceState &st = states_[source_id];
+    st.prev_input = st.input;
+    st.input = high;
+    if (src->level) {
+        if (high) {
+            if (src->latch) {
+                st.status = true;
+            }
+            st.line = src->latch ? st.status : true;
+        } else {
+            st.line = src->latch ? st.status : false;
+        }
+    } else {
+        const bool rising = high && !st.prev_input;
+        if (rising && src->latch) {
+            st.status = true;
+        }
+        st.line = src->latch ? st.status : rising;
+    }
+    return true;
+}
+
+bool IrqRouter::irq_line(uint32_t source_id) const
+{
+    auto it = states_.find(source_id);
+    return it != states_.end() && it->second.line;
+}
+
+bool IrqRouter::status(uint32_t source_id) const
+{
+    auto it = states_.find(source_id);
+    return it != states_.end() && it->second.status;
+}
+
+bool IrqRouter::clear_w1c(uint32_t source_id)
+{
+    const IrqSource *src = find(source_id);
+    if (!src || !src->w1c) {
+        return false;
+    }
+    IrqSourceState &st = states_[source_id];
+    st.status = false;
+    st.line = src->level ? (src->latch ? false : st.input) : false;
+    return true;
+}
+
+const IrqSourceState *IrqRouter::state(uint32_t source_id) const
+{
+    auto it = states_.find(source_id);
+    return it == states_.end() ? nullptr : &it->second;
 }
 
 } // namespace autovsoc

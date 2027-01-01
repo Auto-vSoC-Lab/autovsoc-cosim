@@ -37,6 +37,7 @@ docs/
 │   ├── ownership-matrix.md       Phase 0 current/target ownership and single-owner gates
 │   ├── memory-ownership.md       Phase 0 memory accessibility/address-width/cache policy
 │   ├── dma-routing-ownership.md  Phase 0 DMA/SMMU paths, pipeline and timing ownership
+│   ├── system-control.md         Phase 7 clock/reset/power/PLL/MHU/IRQ/timestamp/DMAC
 │   ├── qemu-systemc-time-sync.md Phase 0 time-sync prototype and async-worker gate failure
 │   └── limitations.md            known limitations/TBDs (implemented)
 ├── ip-specs/

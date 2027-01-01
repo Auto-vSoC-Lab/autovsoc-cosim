@@ -1,6 +1,6 @@
 # Hybrid SoC Phase 7 — System Control, Clock/Reset/Power, MHU and IRQ
 
-Status: planned (gated; not authorized until Phase 5.5 passes and Phase 1 accepted/Phase 2/3 interfaces stable)
+Status: implemented and verified reduced SystemC core (2027-01-01; `build/test_system_control`, `docs/architecture/system-control.md`; QEMU sysctrl/mailbox/GIC owners unchanged; hardware-local/test-only)
 Depends on: Phase 1 registries, Phase 2 MemoryService/address map, Phase 3/4 fabric/SMMU for admission hooks,
 Phase 5.5 bootable slice gate
 Spec: spec §8.8, §8.12, §9, §16 Phase 7

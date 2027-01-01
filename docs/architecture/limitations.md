@@ -102,6 +102,10 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - Phase 6 camera/CSI/video SRAM models are SystemC test-only/hardware-local (QEMU remains CSI owner at
   `0x22000000`; no guest-visible proxy/IRQ). Scope is bounded reduced camera pipeline; RAW12 support is
   explicit scalar conversion only, no full ISP pipeline or analog PHY fidelity.
+- Phase 7 clock/reset/power/PLL/MHU/IRQ-router/timestamp/System-DMAC models are implemented as SystemC core
+  libraries and unit-tested; QEMU remains owner of sysctrl/mailbox/GIC/NVIC/generic timers and legacy reset,
+  so these models are hardware-local/test-only (no duplicate aperture/state). QWP-3 CPU execution/reset control
+  remains unimplemented and returns explicit `UNSUPPORTED`; QWP-2 new IRQ wires remain unimplemented.
 - Legacy QEMU master 2/3 route remains active only until the guest writes the SystemC SMMU MMIO block; after
   activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
   cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort

@@ -82,6 +82,18 @@ bool PowerDomainRegistry::set_state(const std::string &name, PowerState next,
     return false;
 }
 
+bool PowerDomainRegistry::force_state(const std::string &name,
+                                      PowerState state)
+{
+    for (PowerDomainEntry &e : domains_) {
+        if (e.name == name) {
+            e.state = state;
+            return true;
+        }
+    }
+    return false;
+}
+
 PowerState PowerDomainRegistry::state(const std::string &name) const
 {
     for (const PowerDomainEntry &e : domains_) {

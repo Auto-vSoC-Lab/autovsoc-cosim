@@ -110,6 +110,10 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   hardware-local/test-only apertures (`npu_sc`..`slc_sc`); QEMU remains owner of guest-visible DPU/CSI.
   No vendor NPU/GPU ISA, codec bitstream, DSC compression algorithm, analog DPU/PHY or cycle-performance
   fidelity; unsupported ops/formats return explicit errors; SLC is performance counters only (no coherency).
+- Phase 9 SAIL/SCP models are reduced hardware-local/test-only (`sail_sc`/`scp_sc`); QEMU remains owner of
+  R52/M85 CPU execution, safety/SCP SRAM, GIC/NVIC, timers/WDT and mailbox. DCLS is Level 1 abstract
+  comparator only (Level 2 real-CPU observation returns explicit `UNSUPPORTED`); TCM layout gap remains;
+  Phase 7 MHU/clock/reset/power/PLL/timestamp are reused, no duplicate infrastructure.
 - Legacy QEMU master 2/3 route remains active only until the guest writes the SystemC SMMU MMIO block; after
   activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
   cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort

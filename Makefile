@@ -28,7 +28,8 @@ CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/ips/video/*.cpp) \
 	$(wildcard src/ips/system/*.cpp) \
 	$(wildcard src/ips/npu/*.cpp) \
-	$(wildcard src/ips/display/*.cpp)
+	$(wildcard src/ips/display/*.cpp) \
+	$(wildcard src/ips/safety/*.cpp)
 COSIM_SRCS := src/cosim_top.cpp
 
 RP_C := remote-port-proto.c remote-port-sk.c safeio.c
@@ -62,6 +63,8 @@ TEST_BINS += $(BUILD)/test_camera_pipeline
 TEST_BINS += $(BUILD)/test_system_control
 TEST_BINS += $(BUILD)/test_npu
 TEST_BINS += $(BUILD)/test_display
+TEST_BINS += $(BUILD)/test_sail
+TEST_BINS += $(BUILD)/test_scp
 
 all: $(BIN)
 
@@ -121,6 +124,12 @@ $(BUILD)/test_npu.o: tests/npu/test_npu.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_display.o: tests/display/test_display.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_sail.o: tests/safety/test_sail.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_scp.o: tests/system/test_scp.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
@@ -183,6 +192,12 @@ $(BUILD)/test_npu: $(CORE_OBJS) $(BUILD)/test_npu.o
 $(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
+$(BUILD)/test_sail: $(CORE_OBJS) $(BUILD)/test_sail.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
+$(BUILD)/test_scp: $(CORE_OBJS) $(BUILD)/test_scp.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -205,6 +220,8 @@ endif
 	$(BUILD)/test_system_control
 	$(BUILD)/test_npu
 	$(BUILD)/test_display
+	$(BUILD)/test_sail
+	$(BUILD)/test_scp
 
 check-manifests:
 	python3 tools/socmap_gen.py --check
@@ -220,6 +237,7 @@ clean:
 	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d $(BUILD)/test_platform.d \
 	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d $(BUILD)/test_fabric.d \
 	$(BUILD)/test_smmu.d $(BUILD)/test_dram.d $(BUILD)/test_camera_pipeline.d \
-	$(BUILD)/test_system_control.d $(BUILD)/test_npu.d $(BUILD)/test_display.d
+	$(BUILD)/test_system_control.d $(BUILD)/test_npu.d $(BUILD)/test_display.d \
+	$(BUILD)/test_sail.d $(BUILD)/test_scp.d
 
 .PHONY: all test check-manifests deps clean

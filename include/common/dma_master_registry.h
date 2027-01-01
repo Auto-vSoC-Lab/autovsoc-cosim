@@ -25,13 +25,16 @@ inline const DmaMasterConfig *dma_master_table()
         {"gpu_dma", 0, "SystemC direct GPU master", 5, 0x030},
         {"display_dma", 0, "SystemC direct display master", 6, 0x040},
         {"codec_dma", 0, "SystemC direct codec master", 7, 0x050},
+        {"system_dmac", 0, "Phase 7 System DMAC master", 8, 0x002},
+        {"sail_dmac", 0, "SAIL fabric master", 12, 0x060},
+        {"scp_dma", 0, "SCP fabric master", 13, 0x070},
     };
     return table;
 }
 
 inline size_t dma_master_count()
 {
-    return 7;
+    return 10;
 }
 
 inline const DmaMasterConfig *find_dma_master(const char *name)

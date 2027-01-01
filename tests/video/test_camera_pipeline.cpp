@@ -7,8 +7,11 @@
 #include "ips/video/csi_rx.h"
 #include "ips/video/deserializer.h"
 #include "ips/video/i2c_camera.h"
+#include "ips/display/dpu_ip.h"
 #include "ips/isp/isp_ip.h"
 #include "ips/ldc/ldc_ip.h"
+#include "interconnect/dma_fabric.h"
+#include "memory/memory_service.h"
 #include "memory/video_sram.h"
 
 using namespace autovsoc;
@@ -373,6 +376,35 @@ static void test_camera_controller()
     (void)irqs;
 }
 
+class PoolTarget : public MemoryTarget {
+public:
+    explicit PoolTarget(VideoSramPool *pool) : pool_(pool) {}
+    const char *name() const override { return "video_pool_target"; }
+    MemoryResult read(const MemoryRequest &r) override
+    {
+        MemoryResult res;
+        if (!pool_ || !pool_->read(static_cast<uint32_t>(r.address), r.data, r.length)) {
+            res.error = MemoryError::BackendError;
+            return res;
+        }
+        res.bytes_completed = r.length;
+        return res;
+    }
+    MemoryResult write(const MemoryRequest &r) override
+    {
+        MemoryResult res;
+        if (!pool_ || !pool_->write(static_cast<uint32_t>(r.address), r.data, r.length)) {
+            res.error = MemoryError::BackendError;
+            return res;
+        }
+        res.bytes_completed = r.length;
+        return res;
+    }
+
+private:
+    VideoSramPool *pool_;
+};
+
 static void test_camera_isp_ldc_pipeline(VideoSramPool &pool,
                                          IspModule &isp, LdcModule &ldc)
 {
@@ -454,6 +486,65 @@ static void test_camera_isp_ldc_pipeline(VideoSramPool &pool,
     CHECK(pool.read(static_cast<uint32_t>(addr2), ldc_out.data(),
                     ldc_out.size()));
     CHECK(ldc_out == frame);
+
+    // End-to-end camera -> ISP -> LDC -> DPU display golden path.
+    uint32_t buf3 = 0;
+    uint64_t addr3 = 0;
+    CHECK(pool.allocate(8 * 8 * 4, &buf3, &addr3) ==
+          VideoSramPool::Error::Ok);
+    SocAddressMap map;
+    AddressRegion region;
+    region.id = "video_sram";
+    region.name = "Video SRAM";
+    region.base = pool.base();
+    region.size = pool.capacity();
+    region.kind = RegionKind::Ram;
+    region.owner = "systemc";
+    region.cpu_access = "none";
+    region.dma_access = "rw";
+    region.backend = "hardware_local";
+    region.security_policy = "none";
+    region.reset_policy = "video";
+    region.mapping_owner = "none";
+    std::string map_err;
+    CHECK(map.add_region(region, &map_err));
+    PoolTarget pool_target(&pool);
+    MemoryService mem(&map);
+    CHECK(mem.attach_target("video_sram", &pool_target, &map_err));
+    DmaFabric fabric(map, mem);
+    DpuIp dpu(&fabric);
+    std::string err;
+    CHECK(dpu.configure_output(8, 8, 32, &err));
+    dpu.set_output_addr(addr3);
+    DpuPlane plane;
+    plane.enable = true;
+    plane.addr = addr2;
+    plane.width = 8;
+    plane.height = 8;
+    plane.stride = 24;
+    plane.format = 0; // RGB888
+    plane.opacity = 255;
+    CHECK(dpu.set_plane(0, plane, &err));
+    std::vector<uint8_t> display_frame;
+    dpu.on_frame = [&](const std::vector<uint8_t> &f) { display_frame = f; };
+    CHECK(dpu.commit(&err));
+    CHECK(dpu.frames_done() == 1);
+    CHECK(display_frame.size() == 8 * 8 * 4);
+    for (uint32_t y = 0; y < 8; ++y) {
+        for (uint32_t x = 0; x < 8; ++x) {
+            const uint32_t i = y * 24 + x * 3;
+            const uint32_t o = y * 32 + x * 4;
+            CHECK(display_frame[o + 0] == frame[i + 2]);
+            CHECK(display_frame[o + 1] == frame[i + 1]);
+            CHECK(display_frame[o + 2] == frame[i + 0]);
+            CHECK(display_frame[o + 3] == 0xff);
+        }
+    }
+    std::vector<uint8_t> dpu_mem(8 * 8 * 4);
+    CHECK(pool.read(static_cast<uint32_t>(addr3), dpu_mem.data(),
+                    dpu_mem.size()));
+    CHECK(dpu_mem == display_frame);
+    ctrl.write_reg(0x04, 1 | 4);
 }
 
 int sc_main(int argc, char **argv)

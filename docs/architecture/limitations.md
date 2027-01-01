@@ -1,7 +1,8 @@
 # Known limitations and TBDs
 
-Status: implemented baseline (2026-12-31)
-Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md`.
+Status: implemented baseline (2027-01-01; final reduced hybrid model release)
+Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md`,
+`../verification/hybrid-final-report.md`, `../verification/unsupported-features.md`.
 
 ## Fidelity / scope
 
@@ -93,7 +94,7 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
   extension.
 - QWP-1 (generic proxy, 32/64-bit LOW/HIGH split, requester_id transport) and QWP-4 (master_id=0 direct
-  pre-translated route) are implemented in the QEMU fork (`23090de879d4a3f96c4ae5e1c129612d643dd7d1`) and
+  pre-translated route) are implemented in the QEMU fork (`d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e`) and
   proven by qtests/guest firmware. QWP-2 (new IRQ wires) and QWP-3 (CPU execution/power-state control) are
   not implemented and not required by Phase 5.5; new IP groups beyond SMMU remain non-guest-visible.
 - Phase 5.5 guest firmware and bootable slice pass (`docs/verification/phase5.5-report.md`): real AArch64

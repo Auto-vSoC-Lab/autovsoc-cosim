@@ -17,8 +17,10 @@ Status: Phase 0 boundary freeze (2027-01-01). Baseline: QEMU `feature/autovsoc-v
   (`machine->ram` at `0x8000_0000`); there is no CPU RAM/fetch interception into SystemC. Boundary mode is
   **`qemu_direct`**; `cpu_data_bridge`/`all_access_bridge`/`architectural_fabric` are gated and not claimed.
 - **SystemC DMA path:** legacy masters 0/2/3 use Remote-Port dev 20; master 2/3 map to QEMU DMA-fabric
-  AddressSpaces and QEMU SMMUv3 POC. Migrated/new SystemC fabric/SMMU masters require QWP-4 pre-translated/
-  direct route (no double arbitration/translation); currently not implemented.
+  AddressSpaces and QEMU SMMUv3 POC. QWP-4 pre-translated/direct route (`master_id=0` -> QEMU
+  `address_space_memory`, no QEMU fabric/SMMU arbitration/translation) is implemented and verified in QEMU
+  commit `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` (qtest `qwp4-pretranslated-dma` + Phase 5.5 guest
+  firmware). The legacy route remains only as pre-SMMU-activation compatibility for legacy qtests.
 - **Legacy ABI frozen:** QEMU-visible device IDs, MMIO bases/sizes, register offsets, IRQ wires and reset
   behavior remain unchanged. `RegTlmBridge` accepts only 4-byte transfers (`data_length == 4`); new groups use
   the 32-bit LOW/HIGH contract in plan doc 20 §1.1.1.

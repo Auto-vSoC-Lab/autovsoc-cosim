@@ -66,6 +66,10 @@ docs/
 │   ├── phase0-feasibility-report.md  Phase 0 rebuild/test evidence, conflicts, open gate
 │   ├── phase1-platform-report.md     Phase 1 platform skeleton/test evidence and limits
 │   ├── phase5.5-report.md            Phase 5.5 bootable slice + QWP-1/QWP-4 evidence
+│   ├── hybrid-final-report.md        Phase 11 final verification report
+│   ├── release-manifest.md           Phase 11 release manifest
+│   ├── unsupported-features.md       Phase 11 unsupported/out-of-scope manifest
+│   ├── traceability.md               Phase 11 traceability summary
 │   ├── requirements-to-tests.md  traceability matrix (living)
 │   └── final-report.md           Phase 5 engineering report (implemented)
 ├── implementation-plan/          Hybrid SoC plan set 07–21 (review branch)

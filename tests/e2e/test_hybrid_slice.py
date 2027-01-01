@@ -79,11 +79,14 @@ def run_scenario(qemu, sc_bin, fw, config_dir, mode, timed, timeout):
         text = uart.read_text(encoding="utf-8", errors="replace") \
             if uart.exists() else ""
         if result is None:
-            qerr = ""
-            if qproc.poll() is not None:
-                qerr = qproc.stderr.read()
+            qrc = qproc.poll()
+            src = scproc.poll() if scproc is not None else None
+            qerr = qproc.stderr.read() if qrc is not None else ""
+            scerr = (scproc.stderr.read()
+                     if scproc is not None and src is not None else "")
             raise RuntimeError(
-                f"guest result timeout; uart={text!r} qemu={qerr!r}")
+                f"guest result timeout; uart={text!r} qemu_rc={qrc!r} "
+                f"cosim_rc={src!r} qemu={qerr!r} cosim={scerr[-2000:]!r}")
         if "SLICE_RESULT FAIL" in text:
             raise RuntimeError(f"guest reported FAIL:\n{text}")
         return text

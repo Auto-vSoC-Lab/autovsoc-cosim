@@ -41,8 +41,11 @@ non-blocking Remote-Port scheduler fix. No QEMU source edits were made.
 - Spec §7 proposed address map conflicts with actual QEMU/legacy map; current QEMU/legacy map wins until an
   explicit coordinated migration (`07-hybrid-soc-overview.md` §4).
 - `qemu_direct`: CPU RAM/fetch bypasses SystemC; no architectural-fabric claim.
-- QWP-1..4 (QEMU fork work) are not implemented yet; QWP-1 (proxy + requester_id transport) and QWP-4
-  (pre-translated DMA route) are mandatory before Phase 5.5. QWP-2/QWP-3 are conditional.
+- At Phase 0 audit time QWP-1..4 were not implemented; resolved in Phase 5.5: QWP-1 (proxy + requester_id
+  transport) and QWP-4 (pre-translated DMA route) were implemented in QEMU commit
+  `23090de879d4a3f96c4ae5e1c129612d643dd7d1` and verified in final QEMU commit
+  `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` (see `docs/verification/phase5.5-report.md`).
+  QWP-2/QWP-3 remain conditional/unimplemented.
 - QEMU binary provenance resolution done: rebuilt binary matches source HEAD; previous stale/dirty binary must
   not be used for sign-off.
 

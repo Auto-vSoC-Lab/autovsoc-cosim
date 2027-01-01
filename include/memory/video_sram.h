@@ -35,6 +35,7 @@ public:
     bool resolve(uint32_t id, uint64_t &addr, uint32_t &size) const;
     bool contains_allocated(uint64_t addr, size_t len) const;
 
+    uint64_t base() const { return base_; }
     uint32_t allocated_bytes() const { return allocated_bytes_; }
     uint32_t used_buffers() const { return static_cast<uint32_t>(blocks_.size()); }
     uint32_t capacity() const { return size_; }

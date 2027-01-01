@@ -48,10 +48,10 @@ struct DmaFabricConfig {
     uint32_t max_burst_bytes = 256;
     uint32_t beat_bytes = 16;
     uint32_t max_beats = 16;
-    uint32_t per_master_outstanding = 4;
-    uint32_t per_master_queue = 16;
-    uint32_t per_target_outstanding = 8;
-    uint32_t total_queue = 256;
+    uint32_t per_master_outstanding = 4;  // not enforced (synchronous submit)
+    uint32_t per_master_queue = 16;       // per-request burst admission bound
+    uint32_t per_target_outstanding = 8;  // per-request per-target bound
+    uint32_t total_queue = 256;           // per-request burst admission bound
     double setup_latency_ns = 0.0;
     double link_bytes_per_second = 1e9;
 };
@@ -72,6 +72,12 @@ struct DmaFabricResult {
 
 // Transaction-accurate (not cycle-accurate) SystemC DMA fabric implementing the
 // canonical 9-stage ordering with Phase 3 hooks for stages 2-4/6.
+// submit() is synchronous per request: stage 8 only builds per-target queues
+// for that request and sequences its bursts; ArbitrationPolicy is a standalone
+// deterministic WRR primitive, not an end-to-end multi-master contention
+// scheduler, and queue_wait_ns is always 0.
+// shortcut: no concurrent multi-master queueing, upgrade when contention must
+// be modeled.
 class DmaFabric {
 public:
     DmaFabric(const SocAddressMap &map, MemoryService &memory,

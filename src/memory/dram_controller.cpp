@@ -4,13 +4,22 @@
 
 namespace autovsoc {
 
+namespace {
+bool is_power_of_two(uint32_t v)
+{
+    return v != 0 && (v & (v - 1)) == 0;
+}
+} // namespace
+
 DramController::DramController(MemoryTarget *backend, uint64_t base,
                                uint64_t size,
                                const DramTimingConfig &timing)
     : backend_(backend), base_(base), size_(size), timing_(timing)
 {
     if (size == 0 || base > UINT64_MAX - size ||
-        timing_.channels == 0 || timing_.banks_per_channel == 0 ||
+        timing_.controller_count == 0 ||
+        !is_power_of_two(timing_.channels) ||
+        !is_power_of_two(timing_.banks_per_channel) ||
         timing_.bus_width_bits == 0 || timing_.queue_depth == 0 ||
         timing_.bandwidth_bytes_per_second <= 0.0) {
         valid_ = false;

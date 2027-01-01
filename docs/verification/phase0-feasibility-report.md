@@ -7,7 +7,7 @@ non-blocking Remote-Port scheduler fix. No QEMU source edits were made.
 
 | Item | Observed |
 |---|---|
-| Cosim repo | `D:\Auto-vSoC-Lab\autovsoc-cosim`, branch `feature/hybrid-soc-phase0` from `origin/main` (`86737ec`) + accepted plan docs `c6b62c8`; Phase 0 docs commit `433bb09`; time-sync scheduler fix in `src/cosim_top.cpp` |
+| Cosim repo | `Auto-vSoC-Lab/autovsoc-cosim`, branch `feature/hybrid-soc-phase0` from `origin/main` (`86737ec`) + architecture baseline `c6b62c8`; Phase 0 docs commit `433bb09`; time-sync scheduler fix in `src/cosim_top.cpp` |
 | QEMU source | `/home/duoq/autovsoc-src` @ `2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4` (`v11.2.0-369-g2187f4bf45`), branch `feature/autovsoc-v1`, clean; local = `origin/feature/autovsoc-v1` = GitHub `Auto-vSoC-Lab/qemu` (`feature/autovsoc-v1` and `master`) |
 | QEMU rebuild | `ninja -C /home/duoq/autovsoc-build qemu-system-aarch64`; version `11.2.50 (v11.2.0-369-g2187f4bf45)`; timestamp `2026-12-31 19:01:56 UTC` (previous stale binary was `v11.2.0-368-gb39a05ad79-dirty`) |
 | WSL toolchain | GCC/G++ `13.3.0` (Ubuntu 24.04), SystemC `2.3.4-Accellera`, C++17 |
@@ -44,7 +44,7 @@ non-blocking Remote-Port scheduler fix. No QEMU source edits were made.
 - At Phase 0 audit time QWP-1..4 were not implemented; resolved in Phase 5.5: QWP-1 (proxy + requester_id
   transport) and QWP-4 (pre-translated DMA route) were implemented in QEMU commit
   `23090de879d4a3f96c4ae5e1c129612d643dd7d1` and verified in final QEMU commit
-  `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` (see `docs/verification/phase5.5-report.md`).
+  `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f` (see `docs/verification/phase5.5-report.md`).
   QWP-2/QWP-3 remain conditional/unimplemented.
 - QEMU binary provenance resolution done: rebuilt binary matches source HEAD; previous stale/dirty binary must
   not be used for sign-off.

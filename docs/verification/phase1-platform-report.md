@@ -1,7 +1,7 @@
 # Phase 1 platform skeleton report
 
 Status: Phase 1 implementation 2027-01-01. Branch `feature/hybrid-soc-phase0` based on `origin/main` (`86737ec`)
-with accepted plan docs (`c6b62c8`), Phase 0 evidence (`433bb09`, `7532fcc`) and time-sync scheduler fix
+with architecture baseline (`c6b62c8`), Phase 0 evidence (`433bb09`, `7532fcc`) and time-sync scheduler fix
 (`2cabe2c`). No QEMU source edits.
 
 ## Implemented deliverables

@@ -15,11 +15,9 @@ contracts and evidence. When a document conflicts with source, treat it as a bug
    limitations). `architecture/current-state.md` is the baseline inventory snapshot.
 4. **Evidence only** — `verification/` (executed commands/results, traceability matrix, final report). Do not put
    normative requirements here.
-5. **Implementation plans** — `implementation-plan/` (Hybrid SoC plan set `07`–`21`, including integration
-   contracts `20` and Phase 5.5 bootable-slice gate `21`; review branch `plan/hybrid-soc`).
-6. External inputs outside this repository: `D:\Auto-vSoC-Lab\promts\` (task prompts + controlling specs) and
-   `D:\Auto-vSoC-Lab\plans\` (working plan archive). They are reference/planning material, not the canonical
-   evolving IP specification.
+5. **External planning inputs** — internal task prompts, specifications and plans are maintained outside this
+   repository and are not part of the tracked release tree; they are reference/planning material, not the
+   canonical evolving IP specification.
 
 ## Layout
 
@@ -70,9 +68,7 @@ docs/
 │   ├── release-manifest.md           Phase 11 release manifest
 │   ├── unsupported-features.md       Phase 11 unsupported/out-of-scope manifest
 │   ├── traceability.md               Phase 11 traceability summary
-│   ├── requirements-to-tests.md  traceability matrix (living)
 │   └── final-report.md           Phase 5 engineering report (implemented)
-├── implementation-plan/          Hybrid SoC plan set 07–21 (review branch)
 └── legacy/                       archive only; create only if real superseded documents exist
 ```
 

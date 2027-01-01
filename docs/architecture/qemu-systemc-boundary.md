@@ -1,7 +1,7 @@
 # QEMU–SystemC boundary and integration boundary (Phase 0)
 
 Status: Phase 0 boundary freeze (2027-01-01). Baseline: QEMU `feature/autovsoc-v1` @
-`2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4`; cosim `origin/main` (`86737ec`) plus accepted plan docs `07`–`21`.
+`2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4`; cosim `origin/main` (`86737ec`) plus the Hybrid SoC implementation baseline.
 
 ## Ownership and memory paths
 
@@ -19,11 +19,12 @@ Status: Phase 0 boundary freeze (2027-01-01). Baseline: QEMU `feature/autovsoc-v
 - **SystemC DMA path:** legacy masters 0/2/3 use Remote-Port dev 20; master 2/3 map to QEMU DMA-fabric
   AddressSpaces and QEMU SMMUv3 POC. QWP-4 pre-translated/direct route (`master_id=0` -> QEMU
   `address_space_memory`, no QEMU fabric/SMMU arbitration/translation) is implemented and verified in QEMU
-  commit `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` (qtest `qwp4-pretranslated-dma` + Phase 5.5 guest
-  firmware). The legacy route remains only as pre-SMMU-activation compatibility for legacy qtests.
+  commit `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f` (qtest `qwp4-pretranslated-dma` + Phase 5.5 guest
+  firmware; unregistered non-zero master IDs are rejected). The legacy route remains only as
+  pre-SMMU-activation compatibility for legacy qtests.
 - **Legacy ABI frozen:** QEMU-visible device IDs, MMIO bases/sizes, register offsets, IRQ wires and reset
   behavior remain unchanged. `RegTlmBridge` accepts only 4-byte transfers (`data_length == 4`); new groups use
-  the 32-bit LOW/HIGH contract in plan doc 20 §1.1.1.
+  the 32-bit LOW/HIGH contract.
 
 ## QEMU integration work package (QWP) boundary
 

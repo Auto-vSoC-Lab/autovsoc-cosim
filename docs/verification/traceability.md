@@ -1,8 +1,8 @@
 # Verification traceability summary (Phase 11)
 
-The detailed living matrix is `requirements-to-tests.md` (legacy spec §1–§18
-plus planned/executed hybrid rows). This page maps the hybrid spec areas to
-executed evidence and plans.
+This page maps the hybrid spec areas to executed evidence. Detailed release
+results and limitations are recorded in `hybrid-final-report.md`,
+`release-manifest.md` and `unsupported-features.md`.
 
 | Spec area | Requirement (summary) | Evidence | Plan |
 |---|---|---|---|
@@ -17,6 +17,6 @@ executed evidence and plans.
 | §8.8/§8.12/§9 | System control clock/reset/power/PLL/MHU/IRQ/timestamp/DMAC | `test_system_control`, `test_platform`, QEMU reset/IRQ qtests | 15 |
 | §8.11/§3.2/§3.4 | SAIL DCLS/Monitor/abstract peer + SCP power/MHU/PVT | `test_sail`, `test_scp` | 17 |
 | §10–§12 | ISP/LDC/SIP/BootCtrl/OTP behavior, layer separation | `test_isp`/`test_ldc`/`test_sip`/`test_secure`, QEMU HSM/ISP/LDC/BootCtrl qtests | legacy |
-| §13–§18 | Deterministic tests, trace safety, build/acceptance | all 19 standalone binaries, QEMU 40/40, e2e 2× deterministic; `hybrid-final-report.md` | 19 |
+| §13–§18 | Deterministic tests, trace safety, build/acceptance | all 19 standalone binaries, QEMU 41/41, e2e `--repeat 15` deterministic; `hybrid-final-report.md` | 19 |
 | Plan 20 §1.7 | QWP gate matrix and ownership | `qwp1-smmu-mmio`, `qwp1-cap-off-fallback`, `qwp4-pretranslated-dma`, `phase5.5-report.md` | 20, 21 |
 | Plan 21 | Phase 5.5 bootable vertical slice acceptance | guest functional + timed/reset `SLICE_RESULT PASS`, run manifest, QWP evidence | 21 |

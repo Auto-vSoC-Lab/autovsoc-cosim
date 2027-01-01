@@ -4,7 +4,7 @@
   "qemu_compat": {
     "baseline_commit": "2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4",
     "min_commit": "2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4",
-    "qwp_commit": "d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e",
+    "qwp_commit": "2bf25dc9acb66825ad60e6af0a767bd0fb7e869f",
     "qemu_constants_header": "include/hw/arm/autovsoc/autovsoc-v1.h"
   },
   "regions": [

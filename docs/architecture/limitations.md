@@ -94,9 +94,10 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
   extension.
 - QWP-1 (generic proxy, 32/64-bit LOW/HIGH split, requester_id transport) and QWP-4 (master_id=0 direct
-  pre-translated route) are implemented in the QEMU fork (`d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e`) and
-  proven by qtests/guest firmware. QWP-2 (new IRQ wires) and QWP-3 (CPU execution/power-state control) are
-  not implemented and not required by Phase 5.5; new IP groups beyond SMMU remain non-guest-visible.
+  pre-translated route) are implemented in the QEMU fork (`2bf25dc9acb66825ad60e6af0a767bd0fb7e869f`) and
+  proven by qtests/guest firmware; unregistered Remote-Port master IDs are rejected without memory/MMIO
+  access. QWP-2 (new IRQ wires) and QWP-3 (CPU execution/power-state control) are not implemented and not
+  required by Phase 5.5; new IP groups beyond SMMU remain non-guest-visible.
 - Phase 5.5 guest firmware and bootable slice pass (`docs/verification/phase5.5-report.md`): real AArch64
   guest executes MMIO/DMA/IRQ/verify with SystemC fabric/SMMU/DRAM to QEMU RAM; cache visibility mode is
   `simulation` (no hardware coherency claim); legacy dev500 8-wire IRQ and legacy reset are used.
@@ -123,6 +124,14 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
   cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort
   vectors.
+- `DmaFabric::submit()` is synchronous and processes one request at a time: stage 8 sequences that request's
+  bursts per target. `ArbitrationPolicy` is a deterministic standalone WRR primitive covered by unit tests, not
+  an end-to-end multi-master target-queue scheduler; `per_master_outstanding` is not enforced and queue counters
+  are admission bounds, with `queue_wait_ns = 0`. No concurrent multi-master fairness/contention claim is made.
+- Reset-domain CPU resets are queued to vCPU work queues while GIC/peripheral resets execute in the sysctrl
+  MMIO handler; simultaneous multi-vCPU traffic during reset is not modeled or tested.
+- Reduced MMU-L1 walker requires the full 8 KiB L0 table to fit inside the configured walker window; DRAM
+  channel/bank counts must be powers of two.
 
 ## ABI / reset notes
 

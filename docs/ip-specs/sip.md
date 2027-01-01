@@ -116,7 +116,7 @@ Target components: `SipRegisterBank`; `SipCommandScheduler`; `ShaHardwareEngine`
   timed BUSY/completion time, `hmac_boot` busy/reset rule, BootCtrl/OTP failure mapping, immediate functional
   read-after-write.
 - QEMU gates: `/aarch64/autovsoc-v1/secure-systemc-smoke`, `secure-systemc-full`, `secure-systemc-boot-negative`,
-  `hsm`, `alert-fanout`, `reset-domains-secure`; traceability in `../verification/requirements-to-tests.md`.
+  `hsm`, `alert-fanout`, `reset-domains-secure`; traceability in `../verification/traceability.md`.
 
 ## 12. Limitations, TBDs and change history
 

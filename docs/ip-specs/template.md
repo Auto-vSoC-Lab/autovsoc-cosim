@@ -76,6 +76,6 @@ Related architecture: ../architecture/timing-and-reset.md, ../architecture/termi
 ## 11. Verification and traceability
 
 - Register tests; algorithm/KAT/golden-vector tests (paths in `tests/`); DMA/error tests; timed/reset/IRQ tests;
-  QEMU integration tests; `../verification/requirements-to-tests.md` references.
+  QEMU integration tests; `../verification/traceability.md` references.
 
 ## 12. Limitations, TBDs and change history

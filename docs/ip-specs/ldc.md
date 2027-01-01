@@ -98,7 +98,7 @@ Target components: `LdcRegisterBank`; `LdcJobController`; `LdcInputDma`/`LdcOutp
   IRQ mask/latch/W1C + latch retention, timed BUSY/completion time, reset during active job, immediate functional
   read-after-write, trace.
 - QEMU gates: `/aarch64/autovsoc-v1/video-systemc`, `video-systemc-pipeline`, `ldc`; traceability in
-  `../verification/requirements-to-tests.md`.
+  `../verification/traceability.md`.
 
 ## 12. Limitations, TBDs and change history
 

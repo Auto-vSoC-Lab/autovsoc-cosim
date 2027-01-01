@@ -94,10 +94,17 @@ DmaFabricResult DmaFabric::submit(const DmaRequest &request)
         return result;
     }
 
+    // Derive effective access direction from command so callers may leave the
+    // default attributes.access_type; every downstream stage sees one view.
+    DmaRequest effective = request;
+    effective.attributes.access_type =
+        effective.command == DmaCommand::Write ? DmaAccessType::Write
+                                               : DmaAccessType::Read;
+
     // Stage 2: pre-translation firewall hook (Phase 3 default ALLOW).
     observe(2);
     if (firewall_ != nullptr) {
-        DmaError fe = firewall_->check(request);
+        DmaError fe = firewall_->check(effective);
         if (fe != DmaError::Ok) {
             result.error = fe;
             return result;
@@ -129,7 +136,7 @@ DmaFabricResult DmaFabric::submit(const DmaRequest &request)
     if (smmu_ != nullptr) {
         for (DecodedSegment &seg : translated) {
             uint64_t pa = 0;
-            DmaError te = smmu_->translate(request, seg.address, seg.length, pa);
+            DmaError te = smmu_->translate(effective, seg.address, seg.length, pa);
             if (te != DmaError::Ok) {
                 result.error = te;
                 return result;
@@ -157,7 +164,7 @@ DmaFabricResult DmaFabric::submit(const DmaRequest &request)
     observe(6);
     for (const DecodedSegment &seg : translated) {
         if (post_policy_ != nullptr) {
-            DmaError pe = post_policy_->check(*seg.region, request,
+            DmaError pe = post_policy_->check(*seg.region, effective,
                                               seg.address, seg.length);
             if (pe != DmaError::Ok) {
                 result.error = pe;
@@ -189,7 +196,10 @@ DmaFabricResult DmaFabric::submit(const DmaRequest &request)
         }
     }
 
-    // Stage 8: per-target queues + deterministic WRR arbitration.
+    // Stage 8: per-target burst queues for this single request + WRR handshake.
+    // shortcut: submit() is synchronous per request and this stage sees only
+    // one active master, so no multi-master queue contention or wait is
+    // modeled; upgrade to a concurrent scheduler when WRR contention is needed.
     observe(8);
     std::map<std::string, std::vector<DmaBurst>> queues;
     for (DmaBurst &b : bursts) {
@@ -203,8 +213,8 @@ DmaFabricResult DmaFabric::submit(const DmaRequest &request)
         std::vector<DmaBurst> &q = kv.second;
         while (!q.empty()) {
             std::vector<uint16_t> active = {
-                request.attributes.logical_master_id};
-            uint16_t granted = request.attributes.logical_master_id;
+                effective.attributes.logical_master_id};
+            uint16_t granted = effective.attributes.logical_master_id;
             arbiter_.pick(target_id, active, granted);
             scheduled.push_back(q.front());
             q.erase(q.begin());
@@ -218,14 +228,14 @@ DmaFabricResult DmaFabric::submit(const DmaRequest &request)
         mr.address = b.address;
         mr.data = b.payload->data() + b.payload_offset;
         mr.length = b.length;
-        mr.access = request.command == DmaCommand::Write
+        mr.access = effective.attributes.access_type == DmaAccessType::Write
             ? MemoryAccessType::Write : MemoryAccessType::Read;
         mr.attributes.initiator = MemoryInitiator::Dma;
-        mr.attributes.logical_master_id = request.attributes.logical_master_id;
-        mr.attributes.stream_id = request.attributes.stream_id;
-        mr.attributes.security = request.attributes.security;
-        mr.attributes.privilege = request.attributes.privilege;
-        MemoryResult r = request.command == DmaCommand::Write
+        mr.attributes.logical_master_id = effective.attributes.logical_master_id;
+        mr.attributes.stream_id = effective.attributes.stream_id;
+        mr.attributes.security = effective.attributes.security;
+        mr.attributes.privilege = effective.attributes.privilege;
+        MemoryResult r = effective.command == DmaCommand::Write
             ? memory_.write(mr) : memory_.read(mr);
         result.target_service_ns += r.service_time_ns;
         result.service_time_ns += r.service_time_ns;

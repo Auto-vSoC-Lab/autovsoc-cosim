@@ -45,9 +45,13 @@ bool validate_context(const SmmuContext &ctx, std::string *err)
             ctx.walker_size > kSmmuAddressLimit - ctx.walker_base) {
             return fail("walker window outside 40-bit space");
         }
+        // The full L0 table (1024 * 8 bytes) must fit in the walker window.
+        if (ctx.walker_size < 1024ull * 8ull) {
+            return fail("walker window too small for L0 table");
+        }
         if (ctx.ttbr < ctx.walker_base ||
-            ctx.ttbr - ctx.walker_base > ctx.walker_size - 8) {
-            return fail("ttbr outside walker window");
+            ctx.ttbr - ctx.walker_base > ctx.walker_size - 1024ull * 8ull) {
+            return fail("ttbr L0 table outside walker window");
         }
     }
     return true;

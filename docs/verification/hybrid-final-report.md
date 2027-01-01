@@ -8,14 +8,15 @@ compatibility.
 
 ## Provenance and environment
 
-- cosim branch `feature/hybrid-soc-phase2`; implementation commits `a56a32c`
+- cosim branch `main` / review-fix branch `fix/opus-review`; implementation commits `a56a32c`
   (Phase 5.5), `207d04e` (Phase 6), `442b29d` (Phase 7), `1ccfe9d` (Phase 8),
-  `ceeae6f` (Phase 9), `5e40365` (Phase 10); Phase 11 docs commit recorded in
+  `ceeae6f` (Phase 9), `5e40365` (Phase 10); Phase 11 and review-fix commits recorded in
   `release-manifest.md`.
-- QEMU fork branch `feature/autovsoc-v1`, commit
-  `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` (QWP-1 + QWP-4 on
-  `23090de879d4a3f96c4ae5e1c129612d643dd7d1`, plus guest sysctrl domain CPU reset via vCPU work
-  queue), built binary `v11.2.0-371-gd28fa82a10` (`qemu-system-aarch64`), clean source tree.
+- QEMU fork branch `master` / `feature/autovsoc-v1`, commit
+  `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f` (QWP-1 + QWP-4 on
+  `23090de879d4a3f96c4ae5e1c129612d643dd7d1`, guest sysctrl domain CPU reset via vCPU work
+  queue, fail-closed unknown master_id, generated map header, capability docs), built binary
+  `v11.2.0-372-g2bf25dc9ac` (`qemu-system-aarch64`), clean source tree.
 - cosim libremote-port fork commit `75ca81c2f67b392b4346306b381c0ff5c2a7597e`.
 - SystemC 2.3.4-Accellera; GCC 13.3.0 (WSL Ubuntu 24.04 x86_64); AArch64
   firmware Arm GNU Toolchain 13.3.1; Python 3.12.3.
@@ -28,11 +29,11 @@ compatibility.
 | Suite | Command | Result |
 |---|---|---|
 | Clean build + all standalone tests | `make clean && make -j4 test` | **19/19 binaries pass** |
-| Legacy + QWP QEMU qtests | `QTEST_QEMU_BINARY=... AUTOVSOC_SC_BIN=... ./tests/qtest/autovsoc-v1-test` | **40/40 pass** (37 legacy + `qwp1-smmu-mmio`, `qwp1-cap-off-fallback`, `qwp4-pretranslated-dma`) |
-| Manifest generator drift | `python3 tools/socmap_gen.py --check` / `test_manifest_drift` | pass (system address-map hash/region count, no duplicate mmio fields in `ip_manifest.json`) |
-| Phase 5.5 real AArch64 guest e2e | `python3 tests/e2e/test_hybrid_slice.py` | `functional: PASS (2 deterministic runs)`, `timed_reset: PASS (2 deterministic runs)`; 15/15 repeated-run stress pass after QEMU reset-race fix |
+| Legacy + QWP + rport QEMU qtests | `QTEST_QEMU_BINARY=... AUTOVSOC_SC_BIN=... ./tests/qtest/autovsoc-v1-test` | **41/41 pass** (37 legacy + `qwp1-smmu-mmio`, `qwp1-cap-off-fallback`, `qwp4-pretranslated-dma`, `rport-unknown-master-id`) |
+| Manifest generator drift | `QEMU_CHECKOUT=<qemu-src> python3 tools/socmap_gen.py --check --require-qemu`, `test_manifest_drift`, `python3 tests/platform/test_socmap_gen.py` | pass (system address-map hash/region count, QEMU release HEAD constants + generated map header, 7/7 Python release-check tests) |
+| Phase 5.5 real AArch64 guest e2e | `python3 tests/e2e/test_hybrid_slice.py --repeat 15` | `functional: PASS (15 deterministic runs)`, `timed_reset: PASS (15 deterministic runs)` |
 | Firmware build | `make -C firmware/hybrid_slice clean all` | pass, `fw.bin` hash in release manifest |
-| Docs/plans consistency | manual sync of `docs/implementation-plan` ↔ `D:\Auto-vSoC-Lab\plans`, plans 07–21 statuses | updated |
+| Release documentation | verification reports, release manifest, unsupported features and traceability updated | present |
 
 Standalone binaries: `test_common`, `test_secure`, `test_isp`, `test_ldc`,
 `test_sip`, `test_platform`, `test_manifest_drift`, `test_memory`,
@@ -47,15 +48,15 @@ Standalone binaries: `test_common`, `test_secure`, `test_isp`, `test_ldc`,
 | A. Application boot / MMIO / IRQ | Real AArch64 guest firmware boots 2 APP vCPUs, drops EL3→NS EL1, reads HSM version through legacy proxy, configures SMMU/IP registers, receives GICv3 legacy dev500 ISP completion IRQ, verifies output; QEMU `machine-init`, `cpu-probe`, `memory-map`, `gic-topology` tests | PASS |
 | B. Camera to display | `tests/video/test_camera_pipeline.cpp`: camera sensor→I2C→deserializer→CSI-RX→ISP pass-through→LDC identity→DPU two-plane composition golden at XRGB8888 output; plus `tests/display` GPU/DPU/Codec/DSC/eDP/SLC tests | PASS (hardware-local pipeline) |
 | C. Secure boot | `test_secure` crypto KAT/negative tests + QEMU `hsm`, `secure-boot`, `secure-boot-revoked-lifecycle`, `secure-systemc-full/boot-negative`, `otp`, `reset-domains-secure` qtests | PASS |
-| D. DMA contention / fabric | `test_fabric`: 9-stage order, WRR equal/weighted/fairness, queue-full, partial error, timing formula; `test_dram` row hit/miss/conflict; `test_smmu`/`test_camera`/`test_npu`/`test_hsio` fabric paths; `test_system_control` System DMAC + `test_sail` SafetyDmac + `test_peripheral` IO-DMAC | PASS |
+| D. DMA fabric / memory | `test_fabric`: 9-stage order, command→access_type derivation, per-request burst admission, standalone `ArbitrationPolicy` equal/weighted unit test (not integrated multi-master contention), partial error, timing formula; `test_dram` config power-of-two validation + row hit/miss/conflict; `test_smmu`/`test_camera`/`test_npu`/`test_hsio` fabric paths; `test_system_control` System DMAC + `test_sail` SafetyDmac + `test_peripheral` IO-DMAC | PASS |
 | E. Safety fault | `tests/safety/test_sail.cpp`: DCLS Level 1 comparator match/mismatch/first-fault/injection/reaction matrix, Safety Monitor policy/log/IRQ/ack/domain events; DCLS Level 2 explicit `UNSUPPORTED` | PASS (Level 1; Level 2 gated) |
 | F. SCP power sequence | `tests/system/test_scp.cpp`: Phase 7 PowerController ON→TRANSITION→OFF blocks transactions (`POWER_OFF`), retention SRAM configured, deterministic wake/boot, PLL fault recovery, PVT→Safety Monitor, MHU round-trip/reset isolation | PASS |
-| G. Phase 5.5 bootable slice | `tests/e2e/test_hybrid_slice.py` functional + timed/reset runs; guest markers `SLICE_RESULT PASS` including non-identity SMMU translation, stale-TLB invalidation, fault/no-side-effect, guest IRQ, async timed progress, reset cancellation | PASS (both profiles, 2 deterministic runs) |
+| G. Phase 5.5 bootable slice | `tests/e2e/test_hybrid_slice.py --repeat 15` functional + timed/reset runs; guest markers `SLICE_RESULT PASS` including non-identity SMMU translation, stale-TLB invalidation, fault/no-side-effect, guest IRQ, async timed progress, reset cancellation | PASS (both profiles, 15 deterministic runs) |
 
 ## Architecture / ownership / integration verification
 
-- `docs/implementation-plan/20-hybrid-soc-integration-contracts.md` ownership and
-  boundary: QEMU owns CPU execution (A720AE/R52/M85 TCG), native devices, GIC/NVIC
+- Ownership and boundary verified in `docs/architecture/ownership-matrix.md`, `qemu-systemc-boundary.md` and
+  `docs/architecture/dma-routing-ownership.md`: QEMU owns CPU execution (A720AE/R52/M85 TCG), native devices, GIC/NVIC
   and legacy windows; SystemC owns legacy dev1–6 proxies, SystemC SMMU guest MMIO
   (dev100, QWP-1), shared fabric/SMMU/MemoryService/DRAM front-end, and reduced
   Phase 6–10 models (hardware-local/test-only, no duplicate aperture/state).
@@ -94,18 +95,36 @@ Standalone binaries: `test_common`, `test_secure`, `test_isp`, `test_ldc`,
   Level 2, UFS extended abort, DPU unsupported formats, camera unsupported
   formats, NPU unsupported ops, QEMU QWP-2/3/5, optional backends).
 - Address map manifest version/hash and exact QEMU/SystemC/compiler versions are
-  recorded in `release-manifest.md`; test commands/results are captured here and
-  in `docs/verification/phase5.5-report.md`/`requirements-to-tests.md`.
+  recorded in `release-manifest.md`; test commands/results are captured here,
+  `docs/verification/phase5.5-report.md` and `docs/verification/traceability.md`.
+
+## Opus review fixes (2027-01-01)
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| P1.1 SMMU L0 walker range | Full 8 KiB L0 table must fit in walker window; L0 descriptor address checked before read | `test_smmu` 4 KiB/0x5000 rejection + no out-of-window walker reads |
+| P1.2 integrated WRR/queue claim | Documented synchronous per-request fabric, per-request admission bounds, standalone WRR primitive, `per_master_outstanding` unenforced, `queue_wait_ns=0`; removed multi-master contention claim | `dma-fabric-contract.md`, `dma-routing-ownership.md`, `limitations.md`, code comments |
+| P1.3 DMA command/access mismatch | `submit()` derives effective `access_type` from `command` for firewall/SMMU/post-policy/target | `test_fabric` derivation/deny tests; `test_smmu` read-only leaf write-denied test |
+| P1.4 unknown Remote-Port master fail-open | Only `master_id=0` direct route; unknown IDs require registered `master_as`, otherwise generic bus error with no memory/MMIO access | QEMU qtest `rport-unknown-master-id` (RAM unchanged) |
+| P2.1 snapshot overwrite race | Snapshots captured once only when fault latched and preserved until release; pre-fault reads do not lock empty snapshot | `test_smmu` pre-fault, repeated-read, interleaved W1C, release tests |
+| P2.2 address-map release check | `check_qemu()` checks manifest release QEMU commit, `QEMU_RELEASE_COMMIT`, constants and generated QEMU map header; skipped check no longer claims full success | `tools/socmap_gen.py`, `make check-manifests-release`, `test_socmap_gen.py` |
+| P2.3 DRAM channel/bank mapping | Reject non-power-of-two channels/banks and zero controller_count | `test_dram` invalid/valid config tests |
+| P2.4 e2e stress reproducibility | Harness `--repeat N` runs each scenario N times with deterministic comparison and manifest `runs` | `python3 tests/e2e/test_hybrid_slice.py --repeat 15` PASS |
+| P3 stale Remote-Port comments / internal docs | Updated QEMU capability/layout comments; removed internal plan/requirements docs and links from release tree | QEMU commit `2bf25dc9ac`; docs tree cleanup |
 
 ## Known limitations / risks (summary)
 
 - All Phase 6–10 IP models are reduced functional/behavioral test-only models, not
   QEMU-visible and not silicon/cycle accurate; QEMU owner windows were not migrated.
+- `DmaFabric::submit()` is synchronous per request; concurrent multi-master target queues/WRR contention and
+  `per_master_outstanding` are not modeled (standalone `ArbitrationPolicy` only).
+- Reset-domain CPU resets are queued to vCPU work queues while GIC/peripheral resets execute in the sysctrl
+  MMIO handler; simultaneous multi-vCPU traffic during reset is not modeled/tested.
 - DCLS Level 2 real-CPU observation is gated/unsupported; TCM 64+64 KiB layout
   remains a QEMU-side gap.
 - QWP-2 (generic IRQ wires), QWP-3 (CPU execution-state control), QWP-5 (CPU
   SystemC memory proxy) are not implemented; no claim of new guest IRQ wires or
   CPU reset/power control.
-- Full ARM SMMUv3 compliance, hardware cache coherency, analog/proprietary
-  PCIe/UFS/Ethernet/CAN/DPU/codec/DSC/eDP/NPU/GPU fidelity, and Linux/RTOS driver
-  completeness are out of scope and explicitly disclosed.
+- Full ARM SMMUv3 compliance (reduced MMU-L1 requires the full 8 KiB L0 table inside the walker window),
+  hardware cache coherency, analog/proprietary PCIe/UFS/Ethernet/CAN/DPU/codec/DSC/eDP/NPU/GPU fidelity,
+  and Linux/RTOS driver completeness are out of scope and explicitly disclosed.

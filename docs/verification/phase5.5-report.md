@@ -1,13 +1,13 @@
 # Phase 5.5 bootable hybrid vertical slice report
 
-Status: **PASS** (2027-01-01). Contract: `docs/implementation-plan/21-hybrid-soc-phase5.5-bootable-slice.md`.
+Status: **PASS** (2027-01-01). Evidence contract is recorded in this report and `hybrid-final-report.md`.
 
 ## Provenance
 
-- QEMU fork commit (final Phase 11 regression): `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e` on
-  `feature/autovsoc-v1` (`23090de879d4a3f96c4ae5e1c129612d643dd7d1` QWP-1/QWP-4 plus the guest
-  sysctrl domain CPU-reset race fix). Initial Phase 5.5 run used
-  `23090de879d4a3f96c4ae5e1c129612d643dd7d1`.
+- QEMU fork commit (final review-fix regression): `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f` on
+  `master`/`feature/autovsoc-v1` (`23090de879d4a3f96c4ae5e1c129612d643dd7d1` QWP-1/QWP-4 plus the guest
+  sysctrl domain CPU-reset race fix, fail-closed unknown master_id and generated map header). Initial
+  Phase 5.5 run used `23090de879d4a3f96c4ae5e1c129612d643dd7d1`.
 - QEMU build: `/home/duoq/autovsoc-build/qemu-system-aarch64` rebuilt from the commit above.
 - cosim Remote-Port fork submodule commit: `75ca81c2f67b392b4346306b381c0ff5c2a7597e`
   (`CAP_BUSACCESS_EXT_REQUESTER_ID=5` codec extension).
@@ -36,11 +36,12 @@ make clean && make -j4 test
 cd firmware/hybrid_slice && make clean all
 ```
 
-- Standalone test binaries: **11/11 pass** (`test_common`, `test_secure`, `test_isp`,
+- Standalone test binaries: **19/19 pass** (`test_common`, `test_secure`, `test_isp`,
   `test_ldc`, `test_sip`, `test_platform`, `test_manifest_drift`, `test_memory`, `test_fabric`,
-  `test_smmu`, `test_dram`).
-- QEMU qtests: **40/40 pass** (37 legacy + `qwp1-smmu-mmio`, `qwp1-cap-off-fallback`,
-  `qwp4-pretranslated-dma`), `VERSION=v11.2.0-371-gd28fa82a10` built from final QEMU commit above.
+  `test_smmu`, `test_dram`, `test_camera_pipeline`, `test_system_control`, `test_npu`,
+  `test_display`, `test_sail`, `test_scp`, `test_hsio`, `test_peripheral`).
+- QEMU qtests: **41/41 pass** (37 legacy + `qwp1-smmu-mmio`, `qwp1-cap-off-fallback`,
+  `qwp4-pretranslated-dma`, `rport-unknown-master-id`), `VERSION=v11.2.0-372-g2bf25dc9ac` built from final QEMU commit above.
 - Phase 5.5 e2e harness:
 
 ```sh
@@ -49,10 +50,9 @@ AUTOVSOC_SC_BIN=/mnt/d/Auto-vSoC-Lab/autovsoc-cosim/build/autovsoc-cosim \
 python3 tests/e2e/test_hybrid_slice.py --manifest /tmp/phase55-manifest.json
 ```
 
-Result: `functional: PASS (2 deterministic runs)`; `timed_reset: PASS (2 deterministic runs)`;
-guest result `SLICE_RESULT PASS`; repeat runs byte-identical guest UART output. Phase 11 final
-regression additionally stress-ran the harness 15/15 times on `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e`
-after fixing the intermittent TCG SIGSEGV in guest-triggered sysctrl domain reset.
+Result: `functional: PASS (15 deterministic runs)`; `timed_reset: PASS (15 deterministic runs)`;
+guest result `SLICE_RESULT PASS`; repeat runs byte-identical guest UART output (run with
+`python3 tests/e2e/test_hybrid_slice.py --repeat 15` on QEMU `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f`).
 
 ### Guest firmware scenarios (real AArch64 instructions under QEMU TCG)
 
@@ -95,8 +95,8 @@ Timed/reset scenario markers:
 ## Run manifest (recorded)
 
 - Model/manifest schema version 1; address-map header generated from `configs/soc_address_map.json`.
-- QEMU commit/binary: `d28fa82a10cfe7d23ec61f3dc7dff5e62bd8826e`, version
-  `11.2.50 (v11.2.0-371-gd28fa82a10)`.
+- QEMU commit/binary: `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f`, version
+  `11.2.50 (v11.2.0-372-g2bf25dc9ac)`.
 - SystemC/GCC: SystemC 2.3.4-Accellera, GCC 13.3.0, firmware GCC 13.3.1.
 - Profile: `functional` and `timed`; CPU memory mode `qemu_direct`.
 - Cache visibility mode: `simulation`; cache-maintenance operations modeled: none; skipped/assumed:

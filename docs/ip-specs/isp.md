@@ -94,7 +94,7 @@ Target components: `IspRegisterBank`; `IspJobController`; `IspInputStage`; `IspP
   format/dim/stride/overflow, DMA read/write failure, START while BUSY, IRQ mask/latch/W1C + latch retention,
   timed BUSY and completion time, reset during active job, immediate functional read-after-write, trace-off/on.
 - QEMU gates: `/aarch64/autovsoc-v1/video-systemc`, `video-systemc-pipeline`, `isp`, `all-systemc` with fresh binary.
-- Traceability: `../verification/requirements-to-tests.md`.
+- Traceability: `../verification/traceability.md`.
 
 ## 12. Limitations, TBDs and change history
 

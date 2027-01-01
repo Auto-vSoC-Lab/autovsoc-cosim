@@ -30,15 +30,18 @@ no double arbitration/timing/translation.
 5. Physical address decode
 6. `PostTranslationPolicy` + physical region/target boundary split
 7. Burst/beat split
-8. Per-target queue + WRR arbitration + timing
+8. Per-request per-target burst queues + standalone WRR primitive handshake + timing
 9. Target memory service + target-level policy
 
 ## Timing ownership
 
-DMA Fabric owns ingress/translation/queue/WRR and NoC/link `T_fabric_transfer_ns` (link bandwidth, not DRAM);
-Phase 5 DRAM controller owns ACT/PRE/RCD/RP, bank scheduling/queue, turnaround and DRAM data burst inside
-`T_target_service_ns` (counted once). Remote-Port transport delay is not separately modeled and follows the
-Phase 0 time-sync policy.
+DMA Fabric owns ingress/translation, per-request admission and NoC/link `T_fabric_transfer_ns` (link
+bandwidth, not DRAM); Phase 5 DRAM controller owns ACT/PRE/RCD/RP, bank scheduling/queue, turnaround and DRAM
+data burst inside `T_target_service_ns` (counted once). Remote-Port transport delay is not separately modeled
+and follows the Phase 0 time-sync policy. `DmaFabric::submit()` is synchronous per request, so no integrated
+multi-master WRR/queue contention or queue wait is modeled: stage 8 only sequences the submitted request's
+bursts, `ArbitrationPolicy` is a standalone deterministic WRR primitive tested directly, `per_master_outstanding`
+is not enforced, and `queue_wait_ns` is always `0`.
 
 ## Phase 4 implementation status
 
@@ -53,7 +56,10 @@ see `docs/verification/phase5.5-report.md`. No ARM SMMUv3 compliance claim.
 
 `include/interconnect/dma_fabric.h` and `src/interconnect/dma_fabric.cpp` implement the pipeline with stage-2/3/4/6
 hooks (`DmaFirewallHook`/`DmaSmmuHook`/`PostTranslationPolicy`, defaults ALLOW/BYPASS/ALLOW), payload
-refcount/lifetime, 4 KiB/region/beat split, bounded queue admission and WRR. `tests/fabric/test_fabric.cpp`
-covers stage order, hook denial no-side-effect, partial error accounting, queue-full and timing formula.
+refcount/lifetime, 4 KiB/region/beat split, per-request burst admission, command-derived effective `access_type`,
+and the standalone WRR primitive (`ArbitrationPolicy`). `submit()` is synchronous per request and does not
+schedule concurrent masters; `per_master_outstanding` is not enforced and `queue_wait_ns` is always `0`.
+`tests/fabric/test_fabric.cpp` covers stage order, hook denial no-side-effect, command→`access_type` derivation,
+partial error accounting, queue-full, standalone `ArbitrationPolicy` WRR units and timing formula.
 Phase 5.5 completes the ISP/LDC/SIP fabric adapter (`FabricSecureMemory`) after QWP-4; the legacy QEMU route
 remains only as pre-activation compatibility for legacy ABI qtests.

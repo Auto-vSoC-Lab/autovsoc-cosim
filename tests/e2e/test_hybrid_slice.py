@@ -126,7 +126,10 @@ def main():
     ap.add_argument("--config-dir", default=str(root / "configs"))
     ap.add_argument("--timeout", type=float, default=20.0)
     ap.add_argument("--manifest", default=None)
+    ap.add_argument("--repeat", type=int, default=2)
     args = ap.parse_args()
+    if args.repeat < 1:
+        ap.error("--repeat must be >= 1")
 
     if not args.qemu:
         sys.exit("test_hybrid_slice: set QEMU_BIN or pass --qemu")
@@ -163,7 +166,7 @@ def main():
             ("functional", 0, False, functional_markers),
             ("timed_reset", 1, True, timed_markers)):
         runs = []
-        for idx in (1, 2):
+        for idx in range(1, args.repeat + 1):
             text = run_scenario(
                 str(qemu), sc_bin, fw, config_dir, mode, timed,
                 args.timeout)
@@ -172,18 +175,19 @@ def main():
             if missing:
                 raise RuntimeError(
                     f"{name} run {idx} missing markers {missing}:\n{text}")
+            if runs and text != runs[0]:
+                raise RuntimeError(
+                    f"{name} repeatability mismatch on run {idx}:\n"
+                    f"{runs[0]}\n---\n{text}")
             runs.append(text)
-        if runs[0] != runs[1]:
-            raise RuntimeError(
-                f"{name} repeatability mismatch:\n{runs[0]}\n---\n{runs[1]}")
         results.append({
             "scenario": name,
             "profile": "timed" if timed else "functional",
-            "runs": 2,
+            "runs": args.repeat,
             "guest_markers": markers,
             "result": "PASS",
         })
-        print(f"{name}: PASS (2 deterministic runs)")
+        print(f"{name}: PASS ({args.repeat} deterministic runs)")
 
     manifest = {
         "slice": "phase5.5",

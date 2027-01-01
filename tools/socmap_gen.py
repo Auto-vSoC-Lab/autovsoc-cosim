@@ -66,6 +66,10 @@ def validate_manifest(map_path, ip_path):
     compat = m.get("qemu_compat")
     if not isinstance(compat, dict) or not compat.get("baseline_commit"):
         fail("missing qemu_compat.baseline_commit")
+    if "qwp_commit" in compat and (
+            not isinstance(compat["qwp_commit"], str)
+            or not compat["qwp_commit"].strip()):
+        fail("invalid qemu_compat.qwp_commit")
     regions = m.get("regions")
     if not isinstance(regions, list):
         fail("missing regions array")
@@ -168,6 +172,12 @@ def render_qemu_header(m):
 
 def check_qemu(m, qemu_src):
     compat = m["qemu_compat"]
+    release_key = "qwp_commit" if compat.get("qwp_commit") else "baseline_commit"
+    release_commit = compat[release_key]
+    env_release = os.environ.get("QEMU_RELEASE_COMMIT", "").strip()
+    if env_release and env_release != release_commit:
+        fail(f"QEMU_RELEASE_COMMIT {env_release} != manifest {release_key} "
+             f"{release_commit}")
     header_rel = compat.get("qemu_constants_header")
     if not header_rel:
         fail("manifest missing qemu_compat.qemu_constants_header")
@@ -179,8 +189,9 @@ def check_qemu(m, qemu_src):
             ["git", "-C", str(qemu_p), "rev-parse", "HEAD"], text=True).strip()
     except (OSError, subprocess.CalledProcessError) as e:
         fail(f"cannot read QEMU checkout revision: {e}")
-    if rev != compat["baseline_commit"]:
-        fail(f"QEMU checkout commit {rev} != manifest baseline {compat['baseline_commit']}")
+    if rev != release_commit:
+        fail(f"QEMU checkout commit {rev} != manifest {release_key} "
+             f"{release_commit}")
     header = safe_under(qemu_p, header_rel)
     if not header.is_file():
         fail(f"QEMU constants header not found: {header}")
@@ -201,8 +212,19 @@ def check_qemu(m, qemu_src):
         if vals[const] != parse_u64(r["base"], "base"):
             fail(f"{r['id']}: manifest base does not match QEMU {const}")
     qemu_map = safe_under(qemu_p, "include/hw/arm/autovsoc/autovsoc-v1-map.h")
-    if qemu_map.is_file() and read_text(qemu_map) != render_qemu_header(m):
-        fail("QEMU generated map header differs from manifest")
+    map_verified = True
+    if qemu_map.is_file():
+        if read_text(qemu_map) != render_qemu_header(m):
+            fail("QEMU generated map header differs from manifest")
+    elif compat.get("qwp_commit"):
+        fail("QEMU generated map header missing at release commit: "
+             "include/hw/arm/autovsoc/autovsoc-v1-map.h")
+    else:
+        print("socmap_gen: WARNING: QEMU generated map header absent at "
+              "baseline checkout: include/hw/arm/autovsoc/autovsoc-v1-map.h",
+              file=sys.stderr)
+        map_verified = False
+    return map_verified
 
 
 def main():
@@ -229,12 +251,19 @@ def main():
         if read_text(out_sc) != expected:
             fail(f"generated header is stale: {out_sc}; rerun tools/socmap_gen.py")
         if args.qemu_src:
-            check_qemu(m, args.qemu_src)
+            map_verified = check_qemu(m, args.qemu_src)
+            if map_verified:
+                print("socmap_gen: manifests/generated headers and QEMU checkout OK")
+            else:
+                print("socmap_gen: manifests/generated headers and QEMU constants OK "
+                      "(QEMU generated map header NOT verified)")
         elif args.require_qemu:
             fail("QEMU checkout path required via --qemu-src or QEMU_CHECKOUT")
         else:
-            print("socmap_gen: QEMU checkout check skipped (set QEMU_CHECKOUT/--qemu-src)")
-        print("socmap_gen: manifests/generated headers OK")
+            print("socmap_gen: WARNING: QEMU checkout check skipped; release gate "
+                  "NOT verified (set QEMU_CHECKOUT/--qemu-src)", file=sys.stderr)
+            print("socmap_gen: manifests/generated headers OK "
+                  "(QEMU checkout NOT verified)")
     else:
         write_text(out_sc, expected)
         print(f"socmap_gen: wrote {out_sc}")

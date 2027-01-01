@@ -3,6 +3,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "interconnect/firewall.h"
@@ -27,6 +28,7 @@ static int failures = 0;
 class WalkerRam : public WalkerMemory {
 public:
     std::map<uint64_t, uint8_t> bytes;
+    std::vector<std::pair<uint64_t, size_t>> reads;
     bool fail = false;
 
     void write64(uint64_t addr, uint64_t v)
@@ -37,6 +39,7 @@ public:
     }
     bool read(uint64_t addr, uint8_t *buf, size_t len) override
     {
+        reads.emplace_back(addr, len);
         if (fail) {
             return false;
         }
@@ -47,6 +50,18 @@ public:
         return true;
     }
 };
+
+static bool reads_within_aperture(const WalkerRam &ram, uint64_t base,
+                                  uint64_t size)
+{
+    for (const auto &r : ram.reads) {
+        if (r.first < base || r.second > size ||
+            r.first - base > size - r.second) {
+            return false;
+        }
+    }
+    return true;
+}
 
 static SmmuContext make_ctx(uint64_t root = 0x10000000ull)
 {
@@ -122,6 +137,25 @@ static void test_descriptors_and_context()
     c = make_ctx();
     c.walker_size = 0;
     CHECK(!validate_context(c, &err));
+    // Full 8 KiB L0 table must fit in the walker window.
+    c = make_ctx();
+    c.walker_size = 0x1000ull;  // 4 KiB window
+    CHECK(!validate_context(c, &err));
+    SystemMmu mmu;
+    CHECK(!mmu.configure_stream(0x10, c, &err));
+    c = make_ctx();
+    c.walker_size = 0x5000ull;
+    c.ttbr = c.walker_base + 0x4000ull;  // only 4 KiB remains for L0
+    CHECK(!validate_context(c, &err));
+    WalkerRam ram;
+    PageTableWalker walker(&ram);
+    uint64_t pa = 0;
+    FaultReason reason = FaultReason::None;
+    c = make_ctx();
+    c.walker_size = 0x1000ull;
+    CHECK(!walker.walk(c, 0x10, 0x2000, attrs(), pa, reason));
+    CHECK(reason == FaultReason::DescriptorInvalid);
+    CHECK(ram.reads.empty());
     c = make_ctx();
     c.input_width = 20;
     CHECK(!validate_context(c, &err));
@@ -143,6 +177,7 @@ static void test_translation_and_faults()
                              attrs(DmaAccessType::Write), pa, reason));
     CHECK(pa == 0x80000000ull);
     CHECK(mmu.page_walks() == 1);
+    CHECK(reads_within_aperture(ram, 0x10000000ull, 0x4000ull));
     // TLB hit.
     CHECK(mmu.translate_addr(0x10, 0x2000, 4,
                              attrs(DmaAccessType::Write), pa, reason));
@@ -223,6 +258,8 @@ static void test_translation_and_faults()
     CHECK(mmu4.configure_stream(0x10, small, &err));
     CHECK(!mmu4.translate_addr(0x10, 0x2000, 4, attrs(), pa, reason));
     CHECK(reason == FaultReason::WalkerRange);
+    CHECK(ram3.reads.size() == 1);
+    CHECK(reads_within_aperture(ram3, small.walker_base, small.walker_size));
 }
 
 static void test_fault_snapshot_lifecycle()
@@ -258,11 +295,86 @@ static void test_fault_snapshot_lifecycle()
     CHECK(!mmu.translate_addr(0x12, 0x3000, 4, a3, pa, reason));
     CHECK(mmu.faults().global_record().logical_master_id == 3);
     FaultSnapshot still0 = mmu.faults().snapshot(10);
-    CHECK(still0.epoch == 2 && still0.record.logical_master_id == 3);
+    CHECK(still0.epoch == 1 && still0.record.logical_master_id == 1);
     CHECK(mmu.faults().release(10));
+    FaultSnapshot fresh0 = mmu.faults().snapshot(10);
+    CHECK(fresh0.epoch == 2 && fresh0.record.logical_master_id == 3);
     CHECK(!mmu.faults().release(99));
     mmu.faults().reset();
     CHECK(!mmu.faults().first_fault_latched());
+}
+
+static void test_fault_snapshot_register_stability()
+{
+    SystemMmu mmu;
+    SmmuRegisters regs(&mmu);
+    uint64_t pa = 0;
+    FaultReason reason = FaultReason::None;
+    DmaAttributes a = attrs(DmaAccessType::Write, SecurityState::NonSecure,
+                            PrivilegeLevel::Privileged, 7, 0x10);
+    // Reading fault registers before any fault must not lock an empty snapshot.
+    CHECK(regs.read_reg_req(0x040, 1) == 0u);
+    CHECK(regs.read_reg_req(0x048, 1) == 0u);
+    CHECK((regs.read_reg_req(0x070, 1) & (1u << 16)) == 0u);
+    CHECK(!mmu.translate_addr_for_requester(0x10, 0x12345000ull, 4, a, 7,
+                                            pa, reason));
+    CHECK(mmu.faults().first_fault_latched());
+
+    // Requester A captures the first fault via FAULT_STATUS.
+    uint32_t fs = regs.read_reg_req(0x040, 1);
+    CHECK((fs & 1u) != 0);
+    uint32_t info = regs.read_reg_req(0x048, 1);
+    CHECK((info & 0xfu) == static_cast<uint32_t>(FaultReason::SmmuDisabled));
+    CHECK(((info >> 4) & 3u) == 1u);
+    uint32_t iova_lo = regs.read_reg_req(0x050, 1);
+    uint32_t iova_hi = regs.read_reg_req(0x054, 1);
+    CHECK((((uint64_t)iova_hi << 32) | iova_lo) == 0x12345000ull);
+    uint32_t dev = regs.read_reg_req(0x060, 1);
+    CHECK((dev & 0xffffu) == 0x10u);
+    CHECK(((dev >> 16) & 0xffffu) == 7u);
+    uint32_t snap = regs.read_reg_req(0x070, 1);
+    CHECK((snap & (1u << 16)) != 0);
+    uint16_t epoch1 = static_cast<uint16_t>(snap & 0xffffu);
+    CHECK(epoch1 != 0);
+
+    // Repeated reads preserve the snapshot and epoch.
+    CHECK(regs.read_reg_req(0x048, 1) == info);
+    CHECK(regs.read_reg_req(0x050, 1) == iova_lo);
+    CHECK(static_cast<uint16_t>(regs.read_reg_req(0x070, 1) & 0xffffu) ==
+          epoch1);
+
+    // Requester B clears the global latch; A's snapshot stays stable.
+    regs.write_reg_req(0x040, 1, 2);
+    CHECK(!mmu.faults().first_fault_latched());
+    CHECK(regs.read_reg_req(0x048, 1) == info);
+    CHECK(regs.read_reg_req(0x050, 1) == iova_lo);
+    CHECK(regs.read_reg_req(0x054, 1) == iova_hi);
+    CHECK(regs.read_reg_req(0x058, 1) == 0u);
+    CHECK(regs.read_reg_req(0x060, 1) == dev);
+    CHECK(static_cast<uint16_t>(regs.read_reg_req(0x070, 1) & 0xffffu) ==
+          epoch1);
+
+    // A later global fault does not overwrite A's snapshot.
+    CHECK(!mmu.translate_addr_for_requester(0x10, 0x99999000ull, 4, a, 7,
+                                            pa, reason));
+    CHECK(mmu.faults().global_record().iova == 0x99999000ull);
+    CHECK(regs.read_reg_req(0x048, 1) == info);
+    uint32_t still_lo = regs.read_reg_req(0x050, 1);
+    uint32_t still_hi = regs.read_reg_req(0x054, 1);
+    CHECK((((uint64_t)still_hi << 32) | still_lo) == 0x12345000ull);
+
+    // Release allows a fresh capture of the current global record.
+    regs.write_reg_req(0x078, 1, 1);
+    CHECK((regs.read_reg_req(0x070, 1) & (1u << 16)) == 0);
+    CHECK((regs.read_reg_req(0x040, 1) & 1u) != 0);
+    CHECK(regs.read_reg_req(0x048, 1) == info);
+    uint32_t iova2_lo = regs.read_reg_req(0x050, 1);
+    uint32_t iova2_hi = regs.read_reg_req(0x054, 1);
+    CHECK((((uint64_t)iova2_hi << 32) | iova2_lo) == 0x99999000ull);
+    uint32_t snap2 = regs.read_reg_req(0x070, 1);
+    CHECK((snap2 & (1u << 16)) != 0);
+    CHECK(static_cast<uint16_t>(snap2 & 0xffffu) ==
+          static_cast<uint16_t>(epoch1 + 1));
 }
 
 static void test_firewall_and_fabric_integration()
@@ -340,6 +452,77 @@ static void test_firewall_and_fabric_integration()
     rp.secure_only = true;
     firewall.set_region_policy("dram", rp);
     CHECK(fabric.submit(req).error == DmaError::ConfigError);
+}
+
+static void test_fabric_access_type_sync()
+{
+    SocAddressMap map;
+    std::string err;
+    AddressRegion dram;
+    dram.id = "dram";
+    dram.name = "DRAM";
+    dram.base = 0x80000000ull;
+    dram.size = 0x10000ull;
+    dram.kind = RegionKind::Ram;
+    dram.owner = "qemu";
+    dram.cpu_access = "rw";
+    dram.dma_access = "rw";
+    dram.backend = "qemu_ram";
+    dram.security_policy = "none";
+    dram.reset_policy = "ddr";
+    dram.mapping_owner = "qemu_machine";
+    dram.backend_addr_limit = 1ull << 32;
+    CHECK(map.add_region(dram, &err));
+
+    SparseMemory mem_target(0x80000000ull, 0x10000ull);
+    MemoryService mem(&map);
+    CHECK(mem.attach_target("dram", &mem_target, &err));
+
+    WalkerRam ram;
+    map_page(ram, 2, encode_leaf_descriptor(0x80000000ull, true, false, true,
+                                            true, true));
+    SystemMmu mmu;
+    mmu.set_walker_memory(&ram);
+    CHECK(mmu.configure_stream(0x10, make_ctx()));
+
+    DmaFabric fabric(map, mem);
+    fabric.set_smmu_hook(&mmu);
+
+    std::vector<uint8_t> sentinel(16, 0xa5);
+    MemoryRequest init;
+    init.address = 0x80000000ull;
+    init.data = sentinel.data();
+    init.length = sentinel.size();
+    init.attributes.initiator = MemoryInitiator::Dma;
+    CHECK(mem.write(init).ok());
+
+    // Write command with default/Read attribute must be denied by read-only
+    // leaf after DmaFabric syncs effective access_type from command.
+    DmaPayloadHandle payload = std::make_shared<DmaPayload>(16, 0x5c);
+    DmaRequest req;
+    req.address = 0x2000;
+    req.command = DmaCommand::Write;
+    req.payload = payload;
+    req.length = 16;
+    req.attributes = attrs(DmaAccessType::Read, SecurityState::NonSecure,
+                           PrivilegeLevel::Privileged, 5, 0x10);
+    DmaFabricResult res = fabric.submit(req);
+    CHECK(!res.ok());
+    CHECK(res.error == DmaError::ConfigError);
+    CHECK(res.bytes_completed == 0);
+    CHECK(mmu.faults().global_record().reason ==
+          FaultReason::PermissionDenied);
+
+    std::vector<uint8_t> got(16, 0);
+    MemoryRequest mr;
+    mr.address = 0x80000000ull;
+    mr.data = got.data();
+    mr.length = 16;
+    mr.attributes.initiator = MemoryInitiator::Dma;
+    CHECK(mem.read(mr).ok());
+    for (uint8_t b : got) {
+        CHECK(b == 0xa5);
+    }
 }
 
 static void test_guest_mmio_registers()
@@ -453,7 +636,9 @@ int sc_main(int argc, char **argv)
     test_descriptors_and_context();
     test_translation_and_faults();
     test_fault_snapshot_lifecycle();
+    test_fault_snapshot_register_stability();
     test_firewall_and_fabric_integration();
+    test_fabric_access_type_sync();
     test_guest_mmio_registers();
     if (failures) {
         std::fprintf(stderr, "SMMU TESTS FAILED: %d\n", failures);

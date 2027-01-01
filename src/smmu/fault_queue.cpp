@@ -21,6 +21,12 @@ void FaultQueue::latch(const FaultRecord &record)
 FaultSnapshot FaultQueue::snapshot(uint16_t requester_id)
 {
     FaultSnapshot &s = snapshots_[requester_id];
+    if (s.valid) {
+        return s;
+    }
+    if (!latched_) {
+        return FaultSnapshot{};
+    }
     s.epoch = static_cast<uint16_t>(s.epoch + 1);
     if (s.epoch == 0) {
         s.epoch = 1;

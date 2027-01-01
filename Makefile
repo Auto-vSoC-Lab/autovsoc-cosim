@@ -242,7 +242,14 @@ endif
 	$(BUILD)/test_peripheral
 
 check-manifests:
-	python3 tools/socmap_gen.py --check
+	python3 tools/socmap_gen.py --check $(if $(QEMU_CHECKOUT),--require-qemu)
+
+# Release gate: requires QEMU_CHECKOUT at manifest qemu_compat.qwp_commit
+# (or baseline_commit when qwp_commit is absent).
+# Usage: QEMU_CHECKOUT=<qemu-checkout> make check-manifests-release
+#    or: QEMU_CHECKOUT=<qemu-checkout> python3 tools/socmap_gen.py --check --require-qemu
+check-manifests-release:
+	python3 tools/socmap_gen.py --check --require-qemu
 
 deps:
 	git submodule update --init --depth 1 third_party/libsystemctlm-soc
@@ -259,4 +266,4 @@ clean:
 	$(BUILD)/test_sail.d $(BUILD)/test_scp.d $(BUILD)/test_hsio.d \
 	$(BUILD)/test_peripheral.d
 
-.PHONY: all test check-manifests deps clean
+.PHONY: all test check-manifests check-manifests-release deps clean

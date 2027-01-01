@@ -126,6 +126,41 @@ public:
     }
 };
 
+class RecordingFirewall : public DmaFirewallHook {
+public:
+    DmaAccessType seen = DmaAccessType::Read;
+    int calls = 0;
+    DmaError check(const DmaRequest &request) override
+    {
+        seen = request.attributes.access_type;
+        calls++;
+        return DmaError::Ok;
+    }
+};
+
+class RecordingSmmu : public DmaSmmuHook {
+public:
+    DmaAccessType seen = DmaAccessType::Read;
+    int calls = 0;
+    DmaError translate(const DmaRequest &request, uint64_t address, size_t,
+                       uint64_t &out) override
+    {
+        seen = request.attributes.access_type;
+        calls++;
+        out = address;
+        return DmaError::Ok;
+    }
+};
+
+class DenyWriteFirewall : public DmaFirewallHook {
+public:
+    DmaError check(const DmaRequest &request) override
+    {
+        return request.attributes.access_type == DmaAccessType::Write
+            ? DmaError::ConfigError : DmaError::Ok;
+    }
+};
+
 static DmaRequest make_request(uint64_t addr, DmaCommand cmd,
                                const DmaPayloadHandle &payload, size_t len)
 {
@@ -163,6 +198,7 @@ static void test_split_and_decode()
 
 static void test_arbitration()
 {
+    // Direct unit test of the standalone WRR primitive (not fabric queueing).
     ArbitrationPolicy arb;
     std::vector<uint16_t> masters = {1, 2, 3};
     int counts[3] = {};
@@ -289,6 +325,61 @@ static void test_fabric_pipeline()
     CHECK(fabric.submit(bad).error == DmaError::ConfigError);
 }
 
+static void test_command_access_type_derivation()
+{
+    SocAddressMap map;
+    std::string err;
+    CHECK(map.add_region(make_region("dram", 0x80000000ULL, 0x10000), &err));
+    MockRam ram(0x80000000ULL, 0x10000);
+    QemuRamBackend backend(&ram, 0x80000000ULL, 0x10000);
+    MemoryService mem(&map);
+    CHECK(mem.attach_target("dram", &backend, &err));
+    DmaFabric fabric(map, mem);
+
+    RecordingFirewall firewall;
+    RecordingSmmu smmu;
+    fabric.set_firewall_hook(&firewall);
+    fabric.set_smmu_hook(&smmu);
+
+    // Write command with default (Read) attribute is seen as Write downstream.
+    DmaPayloadHandle wr = std::make_shared<DmaPayload>(64, 0x3c);
+    DmaRequest wreq = make_request(0x80000000ULL, DmaCommand::Write, wr, 64);
+    CHECK(wreq.attributes.access_type == DmaAccessType::Read);
+    CHECK(fabric.submit(wreq).ok());
+    CHECK(firewall.calls == 1 && firewall.seen == DmaAccessType::Write);
+    CHECK(smmu.calls == 1 && smmu.seen == DmaAccessType::Write);
+    CHECK(ram.at(0x80000000u) == 0x3c);
+
+    // Read command overrides a stale Write attribute and is seen as Read.
+    DmaPayloadHandle rd = std::make_shared<DmaPayload>(64, 0);
+    DmaRequest rreq = make_request(0x80000000ULL, DmaCommand::Read, rd, 64);
+    rreq.attributes.access_type = DmaAccessType::Write;
+    CHECK(fabric.submit(rreq).ok());
+    CHECK(firewall.calls == 2 && firewall.seen == DmaAccessType::Read);
+    CHECK(smmu.calls == 2 && smmu.seen == DmaAccessType::Read);
+    CHECK((*rd)[0] == 0x3c);
+
+    // Write-mode deny hook faults before any target side effect.
+    fabric.set_smmu_hook(nullptr);
+    DenyWriteFirewall deny_write;
+    fabric.set_firewall_hook(&deny_write);
+    ram.calls = 0;
+    DmaPayloadHandle blocked = std::make_shared<DmaPayload>(64, 0x99);
+    DmaRequest wreq2 = make_request(0x80000000ULL, DmaCommand::Write,
+                                    blocked, 64);
+    CHECK(wreq2.attributes.access_type == DmaAccessType::Read);
+    DmaFabricResult denied = fabric.submit(wreq2);
+    CHECK(denied.error == DmaError::ConfigError);
+    CHECK(ram.calls == 0);
+    CHECK(ram.at(0x80000000u) == 0x3c);
+
+    // The same hook still allows a Read command through.
+    DmaPayloadHandle ok_read = std::make_shared<DmaPayload>(64, 0);
+    CHECK(fabric.submit(make_request(0x80000000ULL, DmaCommand::Read,
+                                     ok_read, 64)).ok());
+    CHECK((*ok_read)[0] == 0x3c);
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
@@ -296,6 +387,7 @@ int sc_main(int argc, char **argv)
     test_split_and_decode();
     test_arbitration();
     test_fabric_pipeline();
+    test_command_access_type_derivation();
     if (failures) {
         std::fprintf(stderr, "FABRIC TESTS FAILED: %d\n", failures);
         return 1;

@@ -20,7 +20,8 @@ CPU traffic bypasses it in `qemu_direct`.
 
 ## Timing ownership
 
-DMA Fabric owns link/setup transfer (`fabric_link_bytes_per_second`, NoC bandwidth) and queue/WRR.
+DMA Fabric owns link/setup transfer (`fabric_link_bytes_per_second`, NoC bandwidth) and per-request burst
+admission with the standalone WRR primitive (no concurrent multi-master queue contention modeled).
 DramController owns ACT/PRE/RCD/RP, bank scheduling/queue, read/write turnaround and DRAM data burst
 (`T_target_service_ns`); remote-port transport delay follows Phase 0 time-sync policy (not separately modeled).
 No double count of DRAM bandwidth in the fabric term.

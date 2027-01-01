@@ -81,8 +81,13 @@ bool PageTableWalker::walk(const SmmuContext &ctx, uint16_t,
     const uint32_t l0_idx = static_cast<uint32_t>((iova >> 30) & 0x3ffu);
     const uint32_t l1_idx = static_cast<uint32_t>((iova >> 21) & 0x1ffu);
     const uint32_t l2_idx = static_cast<uint32_t>((iova >> 12) & 0x1ffu);
+    const uint64_t l0_desc_pa = l0_pa + l0_idx * 8ULL;
+    if (!in_walker_range(l0_desc_pa)) {
+        reason = FaultReason::WalkerRange;
+        return false;
+    }
     uint64_t raw = 0;
-    if (!read_descriptor(l0_pa + l0_idx * 8ULL, raw, reason)) {
+    if (!read_descriptor(l0_desc_pa, raw, reason)) {
         return false;
     }
     uint64_t l1_pa = 0;

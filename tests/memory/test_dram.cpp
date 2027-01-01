@@ -95,11 +95,60 @@ static void test_dram()
     CHECK(fr.bytes_completed == 0);
 }
 
+static void expect_rejected_config(const DramTimingConfig &cfg)
+{
+    SparseMemory backend(0x80000000ULL, 0x40000ULL);
+    DramController dram(&backend, 0x80000000ULL, 0x40000ULL, cfg);
+    std::vector<uint8_t> data(32, 0xa5);
+    std::vector<uint8_t> out(32, 0);
+    MemoryResult w = dram.write(req(0x80000000ULL, data.data(), data.size()));
+    CHECK(w.error == MemoryError::AddressError);
+    CHECK(w.bytes_completed == 0);
+    MemoryResult r = dram.read(req(0x80000000ULL, out.data(), out.size()));
+    CHECK(r.error == MemoryError::AddressError);
+    CHECK(r.bytes_completed == 0);
+    CHECK(dram.stats().requests == 0);
+    CHECK(backend.read(req(0x80000000ULL, out.data(), out.size())).ok());
+    CHECK(out == std::vector<uint8_t>(32, 0));
+}
+
+static void test_dram_config_validation()
+{
+    DramTimingConfig bad_channels;
+    bad_channels.channels = 3;
+    expect_rejected_config(bad_channels);
+
+    DramTimingConfig bad_banks;
+    bad_banks.banks_per_channel = 3;
+    expect_rejected_config(bad_banks);
+
+    DramTimingConfig zero_controllers;
+    zero_controllers.controller_count = 0;
+    expect_rejected_config(zero_controllers);
+
+    const uint32_t valid_counts[] = {1, 2, 4};
+    for (uint32_t channels : valid_counts) {
+        for (uint32_t banks : valid_counts) {
+            SparseMemory backend(0x80000000ULL, 0x40000ULL);
+            DramTimingConfig cfg;
+            cfg.channels = channels;
+            cfg.banks_per_channel = banks;
+            DramController dram(&backend, 0x80000000ULL, 0x40000ULL, cfg);
+            std::vector<uint8_t> data(32, 0x3c);
+            MemoryResult w = dram.write(
+                req(0x80000000ULL, data.data(), data.size()));
+            CHECK(w.ok());
+            CHECK(dram.stats().requests == 1);
+        }
+    }
+}
+
 int sc_main(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
     test_dram();
+    test_dram_config_validation();
     if (failures) {
         std::fprintf(stderr, "DRAM TESTS FAILED: %d\n", failures);
         return 1;

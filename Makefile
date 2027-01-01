@@ -26,7 +26,9 @@ CORE_SRCS := $(wildcard src/common/*.cpp) \
 	$(wildcard src/ips/sip/*.cpp) \
 	$(wildcard src/ips/sip/engines/*.cpp) \
 	$(wildcard src/ips/video/*.cpp) \
-	$(wildcard src/ips/system/*.cpp)
+	$(wildcard src/ips/system/*.cpp) \
+	$(wildcard src/ips/npu/*.cpp) \
+	$(wildcard src/ips/display/*.cpp)
 COSIM_SRCS := src/cosim_top.cpp
 
 RP_C := remote-port-proto.c remote-port-sk.c safeio.c
@@ -58,6 +60,8 @@ TEST_BINS += $(BUILD)/test_smmu
 TEST_BINS += $(BUILD)/test_dram
 TEST_BINS += $(BUILD)/test_camera_pipeline
 TEST_BINS += $(BUILD)/test_system_control
+TEST_BINS += $(BUILD)/test_npu
+TEST_BINS += $(BUILD)/test_display
 
 all: $(BIN)
 
@@ -111,6 +115,12 @@ $(BUILD)/test_camera_pipeline.o: tests/video/test_camera_pipeline.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/test_system_control.o: tests/system/test_system_control.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_npu.o: tests/npu/test_npu.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/test_display.o: tests/display/test_display.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/rp_%.o: $(LIBRP)/%.c | $(BUILD)
@@ -167,6 +177,12 @@ $(BUILD)/test_camera_pipeline: $(CORE_OBJS) $(BUILD)/test_camera_pipeline.o
 $(BUILD)/test_system_control: $(CORE_OBJS) $(BUILD)/test_system_control.o
 	$(CXX) $^ -o $@ $(LDLIBS)
 
+$(BUILD)/test_npu: $(CORE_OBJS) $(BUILD)/test_npu.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
+$(BUILD)/test_display: $(CORE_OBJS) $(BUILD)/test_display.o
+	$(CXX) $^ -o $@ $(LDLIBS)
+
 test: $(BIN) $(TEST_BINS)
 	$(BUILD)/test_common
 	$(BUILD)/test_secure
@@ -187,6 +203,8 @@ endif
 	$(BUILD)/test_dram
 	$(BUILD)/test_camera_pipeline
 	$(BUILD)/test_system_control
+	$(BUILD)/test_npu
+	$(BUILD)/test_display
 
 check-manifests:
 	python3 tools/socmap_gen.py --check
@@ -202,6 +220,6 @@ clean:
 	$(BUILD)/test_ldc.d $(BUILD)/test_sip.d $(BUILD)/test_platform.d \
 	$(BUILD)/test_manifest_drift.d $(BUILD)/test_memory.d $(BUILD)/test_fabric.d \
 	$(BUILD)/test_smmu.d $(BUILD)/test_dram.d $(BUILD)/test_camera_pipeline.d \
-	$(BUILD)/test_system_control.d
+	$(BUILD)/test_system_control.d $(BUILD)/test_npu.d $(BUILD)/test_display.d
 
 .PHONY: all test check-manifests deps clean

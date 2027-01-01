@@ -1,6 +1,6 @@
 # Hybrid SoC Phase 8 — NPU and Display/Media
 
-Status: planned (gated; not authorized until Phase 5.5 and Phase 3/5/7 accepted)
+Status: implemented and verified reduced hardware-local/test-only models (2027-01-01; `build/test_npu`, `build/test_display`, `docs/ip-specs/{npu,display-media}.md`; QEMU DPU owner unchanged)
 Depends on: Phase 3 fabric, Phase 5 DRAM timing, Phase 5.5 gate, Phase 7 clock/power/reset/IRQ, Phase 2
 MemoryService
 Spec: spec §8.3, §8.5, §16 Phase 8, §14.4/14.6

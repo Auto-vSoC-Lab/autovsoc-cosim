@@ -106,6 +106,10 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   libraries and unit-tested; QEMU remains owner of sysctrl/mailbox/GIC/NVIC/generic timers and legacy reset,
   so these models are hardware-local/test-only (no duplicate aperture/state). QWP-3 CPU execution/reset control
   remains unimplemented and returns explicit `UNSUPPORTED`; QWP-2 new IRQ wires remain unimplemented.
+- Phase 8 NPU/GPU/DPU/Codec/DSC/eDP/SLC models are reduced SystemC core libraries with unit tests and
+  hardware-local/test-only apertures (`npu_sc`..`slc_sc`); QEMU remains owner of guest-visible DPU/CSI.
+  No vendor NPU/GPU ISA, codec bitstream, DSC compression algorithm, analog DPU/PHY or cycle-performance
+  fidelity; unsupported ops/formats return explicit errors; SLC is performance counters only (no coherency).
 - Legacy QEMU master 2/3 route remains active only until the guest writes the SystemC SMMU MMIO block; after
   activation ISP/LDC/SIP use the shared SystemC fabric and master_id=0 direct route. No decoded SMMU context
   cache is implemented; 8/16-bit guest fault handling is covered by QWP-1 host qtests, not firmware data-abort

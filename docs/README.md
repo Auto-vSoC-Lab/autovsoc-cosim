@@ -49,9 +49,12 @@ docs/
 │   ├── secdebug.md               SecDebug (separate device)
 │   ├── bootctrl.md               BootCtrl (separate device; uses HSM ABI)
 │   ├── camera-subsystem.md       Phase 6 camera/CSI/video SRAM test-only model
+│   ├── npu.md                    Phase 8 reduced NPU model
+│   ├── display-media.md          Phase 8 GPU/DPU/Codec/DSC/eDP/SLC reduced models
 │   └── rtl-readiness.md          gap checklist: what transfers to RTL, what is missing, sign-off criteria
 ├── register-maps/                normative QEMU-visible ABI
 │   ├── hsm.md  isp.md  ldc.md  trng.md  secdebug.md  bootctrl.md  remote-port.md
+│   ├── npu.md  gpu.md  dpu.md  codec.md  dsc_edp.md  (Phase 8 test-only maps)
 ├── verification/
 │   ├── baseline-report.md        Phase 0 executed evidence + provenance
 │   ├── phase0-feasibility-report.md  Phase 0 rebuild/test evidence, conflicts, open gate

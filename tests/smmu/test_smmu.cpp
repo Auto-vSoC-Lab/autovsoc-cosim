@@ -343,7 +343,7 @@ static void test_fault_snapshot_register_stability()
     CHECK(static_cast<uint16_t>(regs.read_reg_req(0x070, 1) & 0xffffu) ==
           epoch1);
 
-    // Requester B clears the global latch; A's snapshot stays stable.
+    // Requester B (ID 2) clears the global latch; A's snapshot stays stable.
     regs.write_reg_req(0x040, 1, 2);
     CHECK(!mmu.faults().first_fault_latched());
     CHECK(regs.read_reg_req(0x048, 1) == info);
@@ -354,23 +354,37 @@ static void test_fault_snapshot_register_stability()
     CHECK(static_cast<uint16_t>(regs.read_reg_req(0x070, 1) & 0xffffu) ==
           epoch1);
 
-    // A later global fault does not overwrite A's snapshot.
-    CHECK(!mmu.translate_addr_for_requester(0x10, 0x99999000ull, 4, a, 7,
+    // Requester B triggers a distinct fault B and captures it as ID 2.
+    DmaAttributes b = attrs(DmaAccessType::Read, SecurityState::NonSecure,
+                            PrivilegeLevel::Privileged, 8, 0x11);
+    CHECK(!mmu.translate_addr_for_requester(0x11, 0x99999000ull, 4, b, 2,
                                             pa, reason));
     CHECK(mmu.faults().global_record().iova == 0x99999000ull);
+    uint32_t b_info = regs.read_reg_req(0x048, 2);
+    CHECK((b_info & 0xfu) == static_cast<uint32_t>(FaultReason::SmmuDisabled));
+    CHECK(((b_info >> 4) & 3u) == 0u);
+    uint32_t b_iova_lo = regs.read_reg_req(0x050, 2);
+    uint32_t b_iova_hi = regs.read_reg_req(0x054, 2);
+    CHECK((((uint64_t)b_iova_hi << 32) | b_iova_lo) == 0x99999000ull);
+    uint32_t b_dev = regs.read_reg_req(0x060, 2);
+    CHECK((b_dev & 0xffffu) == 0x11u);
+    CHECK(((b_dev >> 16) & 0xffffu) == 8u);
+
+    // Fault B did not overwrite A's snapshot.
     CHECK(regs.read_reg_req(0x048, 1) == info);
     uint32_t still_lo = regs.read_reg_req(0x050, 1);
     uint32_t still_hi = regs.read_reg_req(0x054, 1);
     CHECK((((uint64_t)still_hi << 32) | still_lo) == 0x12345000ull);
 
-    // Release allows a fresh capture of the current global record.
+    // Release allows A to capture the current global fault B.
     regs.write_reg_req(0x078, 1, 1);
     CHECK((regs.read_reg_req(0x070, 1) & (1u << 16)) == 0);
     CHECK((regs.read_reg_req(0x040, 1) & 1u) != 0);
-    CHECK(regs.read_reg_req(0x048, 1) == info);
+    CHECK(regs.read_reg_req(0x048, 1) == b_info);
     uint32_t iova2_lo = regs.read_reg_req(0x050, 1);
     uint32_t iova2_hi = regs.read_reg_req(0x054, 1);
     CHECK((((uint64_t)iova2_hi << 32) | iova2_lo) == 0x99999000ull);
+    CHECK(regs.read_reg_req(0x060, 1) == b_dev);
     uint32_t snap2 = regs.read_reg_req(0x070, 1);
     CHECK((snap2 & (1u << 16)) != 0);
     CHECK(static_cast<uint16_t>(snap2 & 0xffffu) ==

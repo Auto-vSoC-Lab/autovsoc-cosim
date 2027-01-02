@@ -126,6 +126,20 @@ static void test_dram_config_validation()
     zero_controllers.controller_count = 0;
     expect_rejected_config(zero_controllers);
 
+    DramTimingConfig multi_controllers;
+    multi_controllers.controller_count = 2;
+    expect_rejected_config(multi_controllers);
+
+    for (uint32_t count : {8u, 16u, 32u}) {
+        DramTimingConfig too_many_channels;
+        too_many_channels.channels = count;
+        expect_rejected_config(too_many_channels);
+
+        DramTimingConfig too_many_banks;
+        too_many_banks.banks_per_channel = count;
+        expect_rejected_config(too_many_banks);
+    }
+
     const uint32_t valid_counts[] = {1, 2, 4};
     for (uint32_t channels : valid_counts) {
         for (uint32_t banks : valid_counts) {
@@ -141,6 +155,22 @@ static void test_dram_config_validation()
             CHECK(dram.stats().requests == 1);
         }
     }
+
+    // 4x4 mapping keeps bank, channel and row fields independent.
+    SparseMemory backend(0x80000000ULL, 0x40000ULL);
+    DramTimingConfig cfg;
+    cfg.channels = 4;
+    cfg.banks_per_channel = 4;
+    DramController dram(&backend, 0x80000000ULL, 0x40000ULL, cfg);
+    std::vector<uint8_t> data(32, 0x4d);
+    CHECK(dram.write(req(0x80000000ULL, data.data(), data.size())).ok());
+    CHECK(dram.write(req(0x80001000ULL, data.data(), data.size())).ok());
+    CHECK(dram.write(req(0x80004000ULL, data.data(), data.size())).ok());
+    CHECK(dram.write(req(0x80000000ULL, data.data(), data.size())).ok());
+    CHECK(dram.write(req(0x80001000ULL, data.data(), data.size())).ok());
+    CHECK(dram.write(req(0x80004000ULL, data.data(), data.size())).ok());
+    CHECK(dram.stats().row_misses == 3);
+    CHECK(dram.stats().row_hits == 3);
 }
 
 int sc_main(int argc, char **argv)

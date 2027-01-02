@@ -5,9 +5,10 @@
 namespace autovsoc {
 
 namespace {
-bool is_power_of_two(uint32_t v)
+// Reduced mapping uses fixed bit fields: bank [13:12], channel [15:14], row [31:16].
+bool is_supported_count(uint32_t v)
 {
-    return v != 0 && (v & (v - 1)) == 0;
+    return v == 1 || v == 2 || v == 4;
 }
 } // namespace
 
@@ -17,9 +18,9 @@ DramController::DramController(MemoryTarget *backend, uint64_t base,
     : backend_(backend), base_(base), size_(size), timing_(timing)
 {
     if (size == 0 || base > UINT64_MAX - size ||
-        timing_.controller_count == 0 ||
-        !is_power_of_two(timing_.channels) ||
-        !is_power_of_two(timing_.banks_per_channel) ||
+        timing_.controller_count != 1 ||
+        !is_supported_count(timing_.channels) ||
+        !is_supported_count(timing_.banks_per_channel) ||
         timing_.bus_width_bits == 0 || timing_.queue_depth == 0 ||
         timing_.bandwidth_bytes_per_second <= 0.0) {
         valid_ = false;

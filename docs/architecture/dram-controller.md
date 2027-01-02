@@ -34,6 +34,9 @@ backend error propagation (`BackendError`, zero completed bytes).
 
 ## Limitations
 
+- Reduced address mapping uses fixed bit fields (bank `[13:12]`, channel `[15:14]`, row `[31:16]`) and accepts
+  only `controller_count == 1`, `channels` in `{1,2,4}`, and `banks_per_channel` in `{1,2,4}`; other
+  configurations are rejected because multi-controller interleaving and wider fields are not implemented.
 - Timing is a deterministic behavioral estimate; no real DDR PHY/command bus/refresh/ECC/row-active tracking
   fidelity; queue depth is validated for config but the current synchronous front-end does not model
   concurrent bank queues/backpressure.

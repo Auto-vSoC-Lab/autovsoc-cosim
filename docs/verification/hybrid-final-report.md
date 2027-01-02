@@ -13,10 +13,10 @@ compatibility.
   `ceeae6f` (Phase 9), `5e40365` (Phase 10); Phase 11 and review-fix commits recorded in
   `release-manifest.md`.
 - QEMU fork branch `master` / `feature/autovsoc-v1`, commit
-  `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f` (QWP-1 + QWP-4 on
+  `ee0720727c8ff5ec3513a2de6a62d3997ad86e05` (QWP-1 + QWP-4 on
   `23090de879d4a3f96c4ae5e1c129612d643dd7d1`, guest sysctrl domain CPU reset via vCPU work
-  queue, fail-closed unknown master_id, generated map header, capability docs), built binary
-  `v11.2.0-372-g2bf25dc9ac` (`qemu-system-aarch64`), clean source tree.
+  queue, fail-closed unknown master_id for RAM/MMIO, generated map header, capability docs), built binary
+  `v11.2.0-373-gee0720727c` (`qemu-system-aarch64`), clean source tree.
 - cosim libremote-port fork commit `75ca81c2f67b392b4346306b381c0ff5c2a7597e`.
 - SystemC 2.3.4-Accellera; GCC 13.3.0 (WSL Ubuntu 24.04 x86_64); AArch64
   firmware Arm GNU Toolchain 13.3.1; Python 3.12.3.
@@ -105,12 +105,12 @@ Standalone binaries: `test_common`, `test_secure`, `test_isp`, `test_ldc`,
 | P1.1 SMMU L0 walker range | Full 8 KiB L0 table must fit in walker window; L0 descriptor address checked before read | `test_smmu` 4 KiB/0x5000 rejection + no out-of-window walker reads |
 | P1.2 integrated WRR/queue claim | Documented synchronous per-request fabric, per-request admission bounds, standalone WRR primitive, `per_master_outstanding` unenforced, `queue_wait_ns=0`; removed multi-master contention claim | `dma-fabric-contract.md`, `dma-routing-ownership.md`, `limitations.md`, code comments |
 | P1.3 DMA command/access mismatch | `submit()` derives effective `access_type` from `command` for firewall/SMMU/post-policy/target | `test_fabric` derivation/deny tests; `test_smmu` read-only leaf write-denied test |
-| P1.4 unknown Remote-Port master fail-open | Only `master_id=0` direct route; unknown IDs require registered `master_as`, otherwise generic bus error with no memory/MMIO access | QEMU qtest `rport-unknown-master-id` (RAM unchanged) |
-| P2.1 snapshot overwrite race | Snapshots captured once only when fault latched and preserved until release; pre-fault reads do not lock empty snapshot | `test_smmu` pre-fault, repeated-read, interleaved W1C, release tests |
+| P1.4 unknown Remote-Port master fail-open | Only `master_id=0` direct route; unknown IDs require registered `master_as`, otherwise generic bus error with no memory/MMIO access | QEMU qtest `rport-unknown-master-id` (RAM and UART0 MMIO unchanged) |
+| P2.1 snapshot overwrite race | Snapshots captured once only when fault latched and preserved until release; pre-fault reads do not lock empty snapshot | `test_smmu` pre-fault, repeated-read, requester A(ID1)/B(ID2) interleaved W1C, release tests |
 | P2.2 address-map release check | `check_qemu()` checks manifest release QEMU commit, `QEMU_RELEASE_COMMIT`, constants and generated QEMU map header; skipped check no longer claims full success | `tools/socmap_gen.py`, `make check-manifests-release`, `test_socmap_gen.py` |
-| P2.3 DRAM channel/bank mapping | Reject non-power-of-two channels/banks and zero controller_count | `test_dram` invalid/valid config tests |
+| P2.3 DRAM configuration/mapping | Reduced mapping accepts only `controller_count=1`, `channels`/`banks_per_channel` in `{1,2,4}`; reject 0/multi-controller/non-power-of-two/values >=8; verify 4x4 bank/channel/row independence | `test_dram` invalid/valid config and 4x4 independence tests; docs limits updated |
 | P2.4 e2e stress reproducibility | Harness `--repeat N` runs each scenario N times with deterministic comparison and manifest `runs` | `python3 tests/e2e/test_hybrid_slice.py --repeat 15` PASS |
-| P3 stale Remote-Port comments / internal docs | Updated QEMU capability/layout comments; removed internal plan/requirements docs and links from release tree | QEMU commit `2bf25dc9ac`; docs tree cleanup |
+| P3 stale Remote-Port comments / internal docs | Updated QEMU capability/layout comments; removed internal plan/requirements docs and links from release tree | QEMU commit `ee0720727c`; docs tree cleanup |
 
 ## Known limitations / risks (summary)
 
@@ -125,6 +125,9 @@ Standalone binaries: `test_common`, `test_secure`, `test_isp`, `test_ldc`,
 - QWP-2 (generic IRQ wires), QWP-3 (CPU execution-state control), QWP-5 (CPU
   SystemC memory proxy) are not implemented; no claim of new guest IRQ wires or
   CPU reset/power control.
+- Reduced DRAM address mapping supports one controller with `channels`/`banks_per_channel` in `{1,2,4}`
+  (fixed bank `[13:12]`, channel `[15:14]`, row `[31:16]`); multi-controller, wider fields and concurrent
+  bank-queue backpressure are not modeled.
 - Full ARM SMMUv3 compliance (reduced MMU-L1 requires the full 8 KiB L0 table inside the walker window),
   hardware cache coherency, analog/proprietary PCIe/UFS/Ethernet/CAN/DPU/codec/DSC/eDP/NPU/GPU fidelity,
   and Linux/RTOS driver completeness are out of scope and explicitly disclosed.

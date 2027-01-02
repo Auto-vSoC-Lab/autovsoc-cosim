@@ -44,7 +44,7 @@ non-blocking Remote-Port scheduler fix. No QEMU source edits were made.
 - At Phase 0 audit time QWP-1..4 were not implemented; resolved in Phase 5.5: QWP-1 (proxy + requester_id
   transport) and QWP-4 (pre-translated DMA route) were implemented in QEMU commit
   `23090de879d4a3f96c4ae5e1c129612d643dd7d1` and verified in final QEMU commit
-  `2bf25dc9acb66825ad60e6af0a767bd0fb7e869f` (see `docs/verification/phase5.5-report.md`).
+  `ee0720727c8ff5ec3513a2de6a62d3997ad86e05` (see `docs/verification/phase5.5-report.md`).
   QWP-2/QWP-3 remain conditional/unimplemented.
 - QEMU binary provenance resolution done: rebuilt binary matches source HEAD; previous stale/dirty binary must
   not be used for sign-off.

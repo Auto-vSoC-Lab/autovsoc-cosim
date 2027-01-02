@@ -94,7 +94,7 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
 - `RemoteMemory` backend limit is `<4 GiB`; QEMU RAM above 4 GiB needs separately proven backend/transport
   extension.
 - QWP-1 (generic proxy, 32/64-bit LOW/HIGH split, requester_id transport) and QWP-4 (master_id=0 direct
-  pre-translated route) are implemented in the QEMU fork (`2bf25dc9acb66825ad60e6af0a767bd0fb7e869f`) and
+  pre-translated route) are implemented in the QEMU fork (`ee0720727c8ff5ec3513a2de6a62d3997ad86e05`) and
   proven by qtests/guest firmware; unregistered Remote-Port master IDs are rejected without memory/MMIO
   access. QWP-2 (new IRQ wires) and QWP-3 (CPU execution/power-state control) are not implemented and not
   required by Phase 5.5; new IP groups beyond SMMU remain non-guest-visible.
@@ -130,8 +130,9 @@ Related: `overview.md`, `transport-and-dma.md`, `../verification/final-report.md
   are admission bounds, with `queue_wait_ns = 0`. No concurrent multi-master fairness/contention claim is made.
 - Reset-domain CPU resets are queued to vCPU work queues while GIC/peripheral resets execute in the sysctrl
   MMIO handler; simultaneous multi-vCPU traffic during reset is not modeled or tested.
-- Reduced MMU-L1 walker requires the full 8 KiB L0 table to fit inside the configured walker window; DRAM
-  channel/bank counts must be powers of two.
+- Reduced MMU-L1 walker requires the full 8 KiB L0 table to fit inside the configured walker window.
+- Reduced DRAM mapping accepts `controller_count == 1`, `channels` in `{1,2,4}`, and `banks_per_channel` in
+  `{1,2,4}`; other configurations are rejected (no multi-controller interleaving or wider address fields).
 
 ## ABI / reset notes
 

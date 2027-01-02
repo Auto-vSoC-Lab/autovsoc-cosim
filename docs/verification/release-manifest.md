@@ -9,6 +9,7 @@ Status: released reduced hybrid model documentation (2027-01-01).
 | Implementation commit | `5e4036579a9119f8d8b23063c55779716e6593f4` (Phases 0–10; Phase 11 docs commit follows) |
 | Phase 11 docs commit | `a4cac5ac9dbfe492193139a1bd7b2ed529cefe75` (follows `5e4036579a9119f8d8b23063c55779716e6593f4`) |
 | Review-fix commit | `f57b7b8c7a84348fae88776834d1a89d872b5fd1` (Opus findings P1-P3) |
+| Review-fix follow-up commit | `c118d45f559cf47400008ca84cce738a1302111b` (DRAM mapping bounds, snapshot requester-ID test, unknown-master MMIO test) |
 | QEMU fork repository | `Auto-vSoC-Lab/qemu` branch `master` / `feature/autovsoc-v1` |
 | QEMU commit | `ee0720727c8ff5ec3513a2de6a62d3997ad86e05` (baseline `2187f4bf45a9c68fbcbe7d5dbbf827d96d5758b4` + QWP-1/QWP-4 + guest sysctrl domain CPU-reset race fix + fail-closed unknown master_id for RAM/MMIO + generated map header + capability docs) |
 | QEMU executable/version | `qemu-system-aarch64`, `11.2.50 (v11.2.0-373-gee0720727c)` |
